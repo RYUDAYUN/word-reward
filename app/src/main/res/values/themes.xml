@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.WordReward" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#4F46E5</item>
+        <item name="colorSecondary">#38BDF8</item>
+        <item name="android:statusBarColor">#1E1B4B</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
