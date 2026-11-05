@@ -28,16 +28,22 @@ data class UserRewardState(
 )
 
 object RewardConfig {
-    const val MINUTES_PER_WORD = 1        // 단어 1개당 1분 적립
+    const val WEEKDAY_MINUTES_PER_WORD = 2 // 평일 단어 1개당 2분 적립
+    const val WEEKEND_MINUTES_PER_WORD = 5 // 주말 단어 1개당 5분 적립
+    const val MINUTES_PER_WORD = 2        // 하위 호환용 기본값
     const val COINS_PER_EXCESS_WORD = 10  // 상한 도달 후 단어 1개당 코인 10개 전환
-    const val WEEKDAY_CAP_MINUTES = 40    // 평일 일일 상한 40분
-    const val WEEKEND_CAP_MINUTES = 90    // 주말 일일 상한 90분 (1시간 30분)
+    const val WEEKDAY_CAP_MINUTES = 90    // 평일 일일 상한 90분 (1시간 30분)
+    const val WEEKEND_CAP_MINUTES = 180   // 주말 일일 상한 180분 (3시간)
     const val STREAK_3_BONUS_MINUTES = 10 // 3일 연속 달성 시 10분 쿠폰
     const val STREAK_7_BONUS_MINUTES = 20 // 7일 연속 달성 시 20분 쿠폰
 
     fun isWeekend(calendar: Calendar = Calendar.getInstance()): Boolean {
         val day = calendar.get(Calendar.DAY_OF_WEEK)
         return day == Calendar.SATURDAY || day == Calendar.SUNDAY
+    }
+
+    fun getMinutesPerWord(): Int {
+        return if (isWeekend()) WEEKEND_MINUTES_PER_WORD else WEEKDAY_MINUTES_PER_WORD
     }
 
     fun getTodayString(): String {

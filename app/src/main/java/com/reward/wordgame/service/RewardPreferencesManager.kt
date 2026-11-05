@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 /**
  * Android 네이티브 SharedPreferences 기반 보상 관리자
- * 1. 일일 최대 상한(Cap) 관리 (평일 40분, 주말 90분)
+ * 1. 일일 최대 상한(Cap) 관리 (평일 90분, 주말 180분)
  * 2. 상한 초과분 '별점 코인' 자동 전환
  * 3. 자정 12시 리셋 (당일 획득 시간 소멸)
  * 4. 3일/7일 연속 달성(Streak) 보너스 쿠폰 발급
@@ -55,6 +55,12 @@ class RewardPreferencesManager(context: Context) {
         // Check Midnight Reset! (날짜가 바뀌었을 때 당일 소멸 룰 적용)
         if (state.currentDate != todayStr) {
             return handleMidnightReset(state, todayStr)
+        }
+
+        // 기본 상한이 코드 상에서 변경되었을 경우 즉시 반영
+        val defaultCap = RewardConfig.getDefaultCap()
+        if (state.todayCapMinutes < defaultCap) {
+            state.todayCapMinutes = defaultCap
         }
 
         return state
@@ -127,7 +133,7 @@ class RewardPreferencesManager(context: Context) {
 
         val result: RewardResult
         if (curMinutes < cap) {
-            val toAdd = RewardConfig.MINUTES_PER_WORD
+            val toAdd = RewardConfig.getMinutesPerWord()
             val newTotal = (curMinutes + toAdd).coerceAtMost(cap)
             val added = newTotal - curMinutes
             state.todayEarnedMinutes = newTotal

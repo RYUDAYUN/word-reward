@@ -7,3 +7,4 @@
 */build
 .cxx
 *.apk
+e2e_*.png

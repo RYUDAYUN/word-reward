@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.reward.wordgame.MainActivity
 import com.reward.wordgame.ui.LockOverlayActivity
@@ -15,13 +16,19 @@ import com.reward.wordgame.ui.LockOverlayActivity
  * 24시간 실시간 앱 감시 및 사용 시간 카운트다운 포그라운드 서비스
  * 1. 1초마다 현재 실행 중인 앱을 감시
  * 2. 게임/유튜브 등 비-화이트리스트 앱 사용 중이면 '적립된 게임 시간'을 초 단위로 차감
- * 3. 잔여 시간이 0분이면 즉시 LockOverlayActivity를 띄워 차단!
+ * 3. 5분 전 및 1분 전 플로팅 토스트 + TTS 음성 사전 경고
+ * 4. 잔여 시간이 0분이면 즉시 LockOverlayActivity를 띄워 차단!
  */
 class AppBlockerService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var rewardManager: RewardPreferencesManager
     private var secondCounter = 0
+
+    // 사전 경고용 TTS 및 플래그 관리
+    private var ttsService: AndroidTTSService? = null
+    private var warned5Min = false
+    private var warned1Min = false
 
     companion object {
         private const val CHANNEL_ID = "word_reward_blocker_channel"
@@ -40,6 +47,7 @@ class AppBlockerService : Service() {
     override fun onCreate() {
         super.onCreate()
         rewardManager = RewardPreferencesManager(this)
+        ttsService = AndroidTTSService(this)
         createNotificationChannel()
         val notif = createNotification("게임 시간 보호 서비스 실행 중")
         startForeground(NOTIF_ID, notif)
@@ -90,6 +98,9 @@ class AppBlockerService : Service() {
                 // 잔여 시간 0분 ➔ 즉각 차단 화면 띄우기!
                 triggerLockScreen(currentFgApp)
             } else {
+                // 게임 진입 시점 사전 경고 체크 (5분/1분 진입)
+                checkTimeWarnings(remainingMinutes)
+
                 // 시간 차감 (60초 누적 시 1분 차감)
                 secondCounter++
                 val secondsLeftInMinute = 60 - secondCounter
@@ -103,6 +114,9 @@ class AppBlockerService : Service() {
                     updateNotification("남은 게임 시간: ${state.todayEarnedMinutes}분")
                     android.util.Log.i("AppBlockerService", "1 minute deducted! Remaining: ${state.todayEarnedMinutes}m")
 
+                    // 1분 차감 완료 직후 사전 경고 체크
+                    checkTimeWarnings(state.todayEarnedMinutes)
+
                     if (state.todayEarnedMinutes <= 0) {
                         triggerLockScreen(currentFgApp)
                     }
@@ -110,11 +124,56 @@ class AppBlockerService : Service() {
             }
         } else {
             // 화이트리스트 앱(카톡, 전화, 단어앱) 사용 중에는 시간 차감하지 않음
+            if (remainingMinutes > 5) {
+                warned5Min = false
+                warned1Min = false
+            } else if (remainingMinutes > 1) {
+                warned1Min = false
+            }
+
             if (secondCounter > 0) {
                 secondCounter = 0
                 updateNotification("남은 게임 시간: ${remainingMinutes}분 (대기 중)")
             }
         }
+    }
+
+    /**
+     * 5분 전 및 1분 전 아이가 대비할 수 있도록 음성 및 플로팅 토스트 경고 발송
+     */
+    private fun checkTimeWarnings(remainingMinutes: Int) {
+        if (remainingMinutes > 5) {
+            warned5Min = false
+            warned1Min = false
+        } else if (remainingMinutes in 2..5) {
+            warned1Min = false
+            if (remainingMinutes == 5 && !warned5Min) {
+                warned5Min = true
+                sendWarningAlert(
+                    ttsText = "게임 시간이 5분 남았어요! 진행 중인 게임을 저장하세요.",
+                    toastText = "⏳ 5분 남았어요! 진행 중인 게임을 저장하세요."
+                )
+            }
+        } else if (remainingMinutes == 1 && !warned1Min) {
+            warned1Min = true
+            sendWarningAlert(
+                ttsText = "게임 시간이 1분 남았어요! 곧 화면이 잠깁니다.",
+                toastText = "⚠️ 1분 남았어요! 곧 화면이 잠깁니다."
+            )
+        }
+    }
+
+    private fun sendWarningAlert(ttsText: String, toastText: String) {
+        // 1. 친절한 원어민 톤의 한국어 음성 안내 (TTS)
+        ttsService?.speakKorean(ttsText)
+
+        // 2. 화면 상단 플로팅 토스트 안내
+        handler.post {
+            Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
+        }
+
+        // 3. 상단 상태바 알림 업데이트
+        updateNotification(toastText)
     }
 
     private fun triggerLockScreen(blockedApp: String) {
@@ -155,6 +214,12 @@ class AppBlockerService : Service() {
     private fun updateNotification(text: String) {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIF_ID, createNotification(text))
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ttsService?.shutdown()
+        ttsService = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

@@ -54,6 +54,9 @@ class MainActivity : AppCompatActivity() {
     private var sentenceTokens: List<String> = emptyList()
     private var sentenceSelectedTokens: MutableList<String> = mutableListOf()
 
+    // 🔊 단어 카드 진입 시 음성 자동 재생용 러너블
+    private var pendingAutoPlayRunnable: Runnable? = null
+
     companion object {
         private const val PERMISSION_RECORD_AUDIO = 1001
         private const val SESSION_WORD_COUNT = 10
@@ -282,10 +285,24 @@ class MainActivity : AppCompatActivity() {
 
         // 복습 배지 상태
         val progress = wordDbHelper.getWordProgress(word.id)
-        if (progress == null || progress.studyCount == 0) {
+        val studyCount = progress?.studyCount ?: 0
+
+        if (progress == null || studyCount == 0) {
             binding.tvReviewBadge.text = "🌱 첫 도전 단어"
             binding.tvReviewBadge.setBackgroundColor(Color.parseColor("#D1FAE5"))
             binding.tvReviewBadge.setTextColor(Color.parseColor("#065F46"))
+        } else if (studyCount >= 5) {
+            // ⭐ 5회독 이상: 스스로 읽기 도전 단계 배지
+            val now = System.currentTimeMillis()
+            if (progress.nextReviewTime <= now) {
+                binding.tvReviewBadge.text = "⏰ 복습 시간! (${studyCount}회독)"
+                binding.tvReviewBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                binding.tvReviewBadge.setTextColor(Color.parseColor("#991B1B"))
+            } else {
+                binding.tvReviewBadge.text = "👑 ${studyCount}회독 완료 (스스로 읽기 도전!)"
+                binding.tvReviewBadge.setBackgroundColor(Color.parseColor("#E0E7FF"))
+                binding.tvReviewBadge.setTextColor(Color.parseColor("#3730A3"))
+            }
         } else {
             val now = System.currentTimeMillis()
             if (progress.nextReviewTime <= now) {
@@ -293,7 +310,7 @@ class MainActivity : AppCompatActivity() {
                 binding.tvReviewBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
                 binding.tvReviewBadge.setTextColor(Color.parseColor("#991B1B"))
             } else {
-                binding.tvReviewBadge.text = "✨ ${progress.studyCount}회 완료 (기억 정착 중)"
+                binding.tvReviewBadge.text = "✨ ${studyCount}회 완료 (기억 정착 중)"
                 binding.tvReviewBadge.setBackgroundColor(Color.parseColor("#FEF3C7"))
                 binding.tvReviewBadge.setTextColor(Color.parseColor("#92400E"))
             }
@@ -302,12 +319,43 @@ class MainActivity : AppCompatActivity() {
         binding.tvCategory.text = word.category
         binding.tvEmoji.text = word.emoji
         binding.tvEnglishWord.text = word.word
-        binding.tvPronunciation.text = "따라 읽는 소리: [${word.pronunciation}]"
         binding.tvMeaning.text = word.meaning
 
-        // Reset feedback
-        binding.tvFeedback.text = "마이크를 누르고 큰 소리로 [${word.pronunciation}] 읽어보세요!"
-        binding.tvFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.darker_gray))
+        // ⭐ [Fading] 5회독 이상 단어는 한글 발음 블라인드 처리 (터치하면 안전하게 힌트 열림)
+        if (studyCount >= 5) {
+            binding.tvPronunciation.text = "소리 힌트: [ 🙈 터치해서 확인하기 ]"
+            binding.tvPronunciation.setBackgroundColor(Color.parseColor("#EEF2FF"))
+            binding.tvPronunciation.setTextColor(Color.parseColor("#4F46E5"))
+            binding.tvPronunciation.isClickable = true
+            binding.tvPronunciation.setOnClickListener {
+                binding.tvPronunciation.text = "따라 읽는 소리: [${word.pronunciation}] 💡"
+                binding.tvPronunciation.setBackgroundColor(Color.parseColor("#FEF3C7"))
+                binding.tvPronunciation.setTextColor(Color.parseColor("#92400E"))
+                ttsService.speakKorean(word.pronunciation)
+                binding.tvFeedback.text = "마이크를 누르고 큰 소리로 [${word.pronunciation}] 읽어보세요!"
+            }
+
+            binding.tvFeedback.text = "소리를 기억해서 읽어보세요! 어려우면 [소리 힌트]를 터치! 💡"
+            binding.tvFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.darker_gray))
+        } else {
+            binding.tvPronunciation.text = "따라 읽는 소리: [${word.pronunciation}]"
+            binding.tvPronunciation.setBackgroundColor(Color.parseColor("#FEF3C7"))
+            binding.tvPronunciation.setTextColor(Color.parseColor("#92400E"))
+            binding.tvPronunciation.isClickable = false
+            binding.tvPronunciation.setOnClickListener(null)
+
+            binding.tvFeedback.text = "마이크를 누르고 큰 소리로 [${word.pronunciation}] 읽어보세요!"
+            binding.tvFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.darker_gray))
+        }
+
+        // 🔊 [자동 재생] 단어 카드 진입 시 원어민 발음 자동 재생 (시각 단서와 청각 자극 일치)
+        pendingAutoPlayRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingAutoPlayRunnable = Runnable {
+            if (!isDestroyed && !isFinishing && binding.cardStudyWord.visibility == View.VISIBLE) {
+                ttsService.speakEnglish(word.word)
+            }
+        }
+        binding.root.postDelayed(pendingAutoPlayRunnable!!, 250)
     }
 
     private fun setupStudySentencePuzzle(word: WordItem) {
@@ -416,7 +464,22 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvQuizEmoji.text = word.emoji
         binding.tvQuizMeaning.text = word.meaning
-        binding.tvQuizPronHint.text = "소리 힌트: [${word.pronunciation}]"
+
+        val progress = wordDbHelper.getWordProgress(word.id)
+        val studyCount = progress?.studyCount ?: 0
+        if (studyCount >= 5) {
+            binding.tvQuizPronHint.text = "소리 힌트: [ 🙈 터치해서 열기 ]"
+            binding.tvQuizPronHint.isClickable = true
+            binding.tvQuizPronHint.setOnClickListener {
+                binding.tvQuizPronHint.text = "소리 힌트: [${word.pronunciation}] 💡"
+                ttsService.speakKorean(word.pronunciation)
+            }
+        } else {
+            binding.tvQuizPronHint.text = "소리 힌트: [${word.pronunciation}]"
+            binding.tvQuizPronHint.isClickable = false
+            binding.tvQuizPronHint.setOnClickListener(null)
+        }
+
         binding.tvQuizFeedback.text = ""
 
         setupQuizPuzzle(word)
@@ -809,7 +872,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("🛡️ 보상 방어 기제 및 룰")
             .setMessage(
                 "• 자정 소멸 룰: 오늘 공부해서 번 시간은 밤 12시가 지나면 사라집니다.\n\n" +
-                "• 1일 최대 상한(Cap): 평일 최대 40분, 주말 90분 (현재 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분)\n\n" +
+                "• 적립 기준: 평일 단어 1개당 +2분, 주말 단어 1개당 +5분 적립!\n\n" +
+                "• 1일 최대 상한(Cap): 평일 최대 90분, 주말 180분 (현재 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분)\n\n" +
                 "• 상한 초과분: 시간 대신 코인(+10개)으로 전환됩니다.\n\n" +
                 "• 연속 학습(Streak): 3일 연속 달성 시 10분 쿠폰, 7일 연속 달성 시 20분 쿠폰 지급!"
             )
@@ -819,6 +883,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        pendingAutoPlayRunnable?.let { binding.root.removeCallbacks(it) }
         ttsService.shutdown()
         speechRecognizer?.destroy()
     }
