@@ -311,10 +311,8 @@ class RewardPreferencesManager(context: Context) {
             saveState(state)
             true
         } else {
-            // 매 5초마다 디스크 동기화하여 프로세스 종료 시에도 누적 초 보존
-            if (state.usedSecondsInCurrentMinute % 5 == 0) {
-                prefs.edit().putInt("usedSecondsInCurrentMinute", state.usedSecondsInCurrentMinute).apply()
-            }
+            // SharedPreferences 메모리 캐시에 즉시 반영(비동기 디스크 커밋)하여 1초 단위 loadState() 일관성 보장
+            prefs.edit().putInt("usedSecondsInCurrentMinute", state.usedSecondsInCurrentMinute).apply()
             false
         }
     }
@@ -339,9 +337,21 @@ class RewardPreferencesManager(context: Context) {
     }
 
     /**
-     * 코인을 추가 게임 시간(+10분)으로 누진 교환 (100 -> 200 -> 300코인..., 매일 자정 초기화)
+     * 코인을 추가 게임 시간(+10분)으로 2배 누진 교환 (100 -> 200 -> 400코인, 하루 최대 3회, 자정 초기화)
      */
     fun exchangeCoinsForBonusTime(state: UserRewardState): CoinExchangeResult {
+        if (!RewardConfig.canExchangeMoreToday(state.todayCoinExchangeCount)) {
+            return CoinExchangeResult(
+                success = false,
+                spentCoins = 0,
+                addedMinutes = 0,
+                nextCost = 0,
+                exchangeCountToday = state.todayCoinExchangeCount,
+                message = "오늘 최대 교환 횟수(${RewardConfig.MAX_DAILY_COIN_EXCHANGES}회)를 모두 사용했어요! 내일 자정에 초기화돼요.",
+                isDailyLimitReached = true
+            )
+        }
+
         val cost = RewardConfig.getNextCoinExchangeCost(state.todayCoinExchangeCount)
         if (state.totalCoins < cost) {
             return CoinExchangeResult(
@@ -350,7 +360,8 @@ class RewardPreferencesManager(context: Context) {
                 addedMinutes = 0,
                 nextCost = cost,
                 exchangeCountToday = state.todayCoinExchangeCount,
-                message = "코인이 부족해요! (${cost}코인 필요, 현재 ${state.totalCoins}코인)"
+                message = "코인이 부족해요! (${cost}코인 필요, 현재 ${state.totalCoins}코인)",
+                isDailyLimitReached = false
             )
         }
 
@@ -359,14 +370,21 @@ class RewardPreferencesManager(context: Context) {
         state.todayCoinExchangeCount += 1
         saveState(state)
 
-        val nextCost = RewardConfig.getNextCoinExchangeCost(state.todayCoinExchangeCount)
+        val limitReached = !RewardConfig.canExchangeMoreToday(state.todayCoinExchangeCount)
+        val nextCost = if (limitReached) 0 else RewardConfig.getNextCoinExchangeCost(state.todayCoinExchangeCount)
+        val msg = if (limitReached) {
+            "🎉 ${cost}코인으로 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 충전 완료! (오늘 최대 ${RewardConfig.MAX_DAILY_COIN_EXCHANGES}회 모두 완료)"
+        } else {
+            "🎉 ${cost}코인으로 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 충전 완료! (다음 교환: ${nextCost}코인)"
+        }
         return CoinExchangeResult(
             success = true,
             spentCoins = cost,
             addedMinutes = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES,
             nextCost = nextCost,
             exchangeCountToday = state.todayCoinExchangeCount,
-            message = "🎉 ${cost}코인으로 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 충전 완료! (다음 교환: ${nextCost}코인)"
+            message = msg,
+            isDailyLimitReached = limitReached
         )
     }
 
@@ -439,5 +457,6 @@ data class CoinExchangeResult(
     val addedMinutes: Int,
     val nextCost: Int,
     val exchangeCountToday: Int,
-    val message: String
+    val message: String,
+    val isDailyLimitReached: Boolean = false
 )

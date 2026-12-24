@@ -8,8 +8,6 @@ import com.reward.wordgame.model.AppImprovementDiagnosis
 import com.reward.wordgame.model.AppLog
 import com.reward.wordgame.model.StudyFaithfulnessSummary
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -55,7 +53,6 @@ class AppLogDatabaseHelper(context: Context) :
         """.trimIndent()
         db.execSQL(createSql)
 
-        // 시간순 조회 및 만료 정리 인덱스
         db.execSQL("CREATE INDEX idx_logs_timestamp ON $TABLE_LOGS ($COL_TIMESTAMP)")
         db.execSQL("CREATE INDEX idx_logs_category ON $TABLE_LOGS ($COL_CATEGORY)")
         db.execSQL("CREATE INDEX idx_logs_event ON $TABLE_LOGS ($COL_EVENT)")
@@ -66,9 +63,6 @@ class AppLogDatabaseHelper(context: Context) :
         onCreate(db)
     }
 
-    /**
-     * 로그 단건 삽입
-     */
     fun insert(log: AppLog): Long {
         val db = writableDatabase
         val cv = ContentValues().apply {
@@ -84,22 +78,16 @@ class AppLogDatabaseHelper(context: Context) :
         return db.insert(TABLE_LOGS, null, cv)
     }
 
-    /**
-     * 지정 기간(밀리초 기준) 이전의 오래된 로그 자동 삭제
-     * 최대 레코드 수(10,000건) 초과 시에도 오래된 레코드 가지치기
-     */
     fun cleanupOldLogs(cutoffTimestamp: Long): Int {
         val db = writableDatabase
         var deletedCount = 0
         try {
-            // 1. 기간 만료 로그 삭제
             deletedCount = db.delete(
                 TABLE_LOGS,
                 "$COL_TIMESTAMP < ?",
                 arrayOf(cutoffTimestamp.toString())
             )
 
-            // 2. 최대 레코드 수 상한 안전장치
             val cursor = db.rawQuery("SELECT COUNT(*) FROM $TABLE_LOGS", null)
             var currentCount = 0
             if (cursor.moveToFirst()) {
@@ -119,9 +107,6 @@ class AppLogDatabaseHelper(context: Context) :
         return deletedCount
     }
 
-    /**
-     * 전체 로그 수 반환
-     */
     fun getLogCount(): Int {
         val db = readableDatabase
         val cursor = db.rawQuery("SELECT COUNT(*) FROM $TABLE_LOGS", null)
@@ -130,9 +115,6 @@ class AppLogDatabaseHelper(context: Context) :
         return count
     }
 
-    /**
-     * 최근 로그 목록 조회 (최대 limit 건)
-     */
     fun getRecentLogs(limit: Int = 200, categoryFilter: String? = null): List<AppLog> {
         val list = mutableListOf<AppLog>()
         val db = readableDatabase
@@ -171,6 +153,9 @@ class AppLogDatabaseHelper(context: Context) :
 
     /**
      * 아이 학습 성실도 분석 집계 (최근 N일)
+     * - WORD_STUDIED 및 WORD_STUDY_VIEW 모두 집계 (학습 단어 수 누락 수정)
+     * - 연타(rapidSpamTaps) 이중 합산 제거
+     * - 일자별 시작/완료 횟수 및 예문/보너스 문장 완료 횟수 정확히 분리
      */
     fun getStudySummary(days: Int): StudyFaithfulnessSummary {
         val db = readableDatabase
@@ -184,14 +169,17 @@ class AppLogDatabaseHelper(context: Context) :
         var pronTotalScore = 0
         var pronAttempts = 0
         var sentenceCompleted = 0
+        var bonusSentenceCompleted = 0
         var totalRewardMinutes = 0
-        val dailyMap = mutableMapOf<String, Int>()
+        val dailyStartedMap = mutableMapOf<String, Int>()
+        val dailyCompletedMap = mutableMapOf<String, Int>()
 
-        // ⏱️ 풀이 시간 및 터치 행동 집계 변수
         var totalQuizDurationSec = 0.0
         var quizSolveCount = 0
         var totalSentenceDurationSec = 0.0
-        var totalSpamTaps = 0
+        var sentenceDurationCount = 0
+        var spamTapsFromCompleted = 0
+        var spamTapsDirectEvents = 0
         var rushCount = 0
 
         val cursor = db.query(
@@ -210,10 +198,13 @@ class AppLogDatabaseHelper(context: Context) :
             when (event) {
                 "SESSION_START" -> {
                     sessionsStarted++
-                    dailyMap[date] = (dailyMap[date] ?: 0) + 1
+                    dailyStartedMap[date] = (dailyStartedMap[date] ?: 0) + 1
                 }
-                "SESSION_COMPLETE" -> sessionsCompleted++
-                "WORD_STUDIED" -> wordsStudied++
+                "SESSION_COMPLETE" -> {
+                    sessionsCompleted++
+                    dailyCompletedMap[date] = (dailyCompletedMap[date] ?: 0) + 1
+                }
+                "WORD_STUDIED", "WORD_STUDY_VIEW" -> wordsStudied++
                 "QUIZ_CORRECT" -> {
                     quizCorrect++
                     try {
@@ -227,11 +218,11 @@ class AppLogDatabaseHelper(context: Context) :
                             }
                         }
                         val spam = json.optInt("rapidSpamTaps", 0)
-                        totalSpamTaps += spam
+                        spamTapsFromCompleted += spam
                     } catch (_: Exception) {}
                 }
                 "QUIZ_MISTAKE" -> quizMistakes++
-                "QUIZ_SPAM_TAP_DETECTED" -> totalSpamTaps++
+                "QUIZ_SPAM_TAP_DETECTED" -> spamTapsDirectEvents++
                 "SENTENCE_COMPLETED" -> {
                     sentenceCompleted++
                     try {
@@ -239,10 +230,14 @@ class AppLogDatabaseHelper(context: Context) :
                         val duration = json.optDouble("durationSec", 0.0)
                         if (duration > 0.0) {
                             totalSentenceDurationSec += duration
+                            sentenceDurationCount++
                         }
                         val spam = json.optInt("rapidSpamTaps", 0)
-                        totalSpamTaps += spam
+                        spamTapsFromCompleted += spam
                     } catch (_: Exception) {}
+                }
+                "BONUS_SENTENCE_COMPLETED" -> {
+                    bonusSentenceCompleted++
                 }
                 "PRONUNCIATION_EVAL" -> {
                     pronAttempts++
@@ -265,6 +260,9 @@ class AppLogDatabaseHelper(context: Context) :
         }
         cursor.close()
 
+        // 이중 합산 방지: 완료 이벤트에 누적된 값과 단건 감지 이벤트 중 더 큰 값 사용
+        val totalSpamTaps = maxOf(spamTapsFromCompleted, spamTapsDirectEvents)
+
         val totalQuizAttempts = quizCorrect + quizMistakes
         val quizAccuracy = if (totalQuizAttempts > 0) (quizCorrect * 100) / totalQuizAttempts else 0
         val avgPronScore = if (pronAttempts > 0) pronTotalScore / pronAttempts else 0
@@ -274,13 +272,12 @@ class AppLogDatabaseHelper(context: Context) :
         } else {
             0.0
         }
-        val avgSentenceSec = if (sentenceCompleted > 0) {
-            String.format(Locale.US, "%.1f", totalSentenceDurationSec / sentenceCompleted).toDouble()
+        val avgSentenceSec = if (sentenceDurationCount > 0) {
+            String.format(Locale.US, "%.1f", totalSentenceDurationSec / sentenceDurationCount).toDouble()
         } else {
             0.0
         }
 
-        // 학습 태도 진단 판정
         val attitude = when {
             quizSolveCount == 0 -> "학습 데이터 수집 중 🌱"
             totalSpamTaps >= 5 || (quizSolveCount >= 3 && rushCount.toDouble() / quizSolveCount > 0.4) ->
@@ -304,16 +301,19 @@ class AppLogDatabaseHelper(context: Context) :
             pronunciationAttempts = pronAttempts,
             sentencePuzzlesCompleted = sentenceCompleted,
             totalRewardMinutesEarned = totalRewardMinutes,
-            dailyStudyCounts = dailyMap,
+            dailyStudyCounts = dailyStartedMap,
             avgQuizSolveTimeSec = avgQuizSec,
             avgSentenceSolveTimeSec = avgSentenceSec,
             rapidSpamTapCount = totalSpamTaps,
-            attitudeDiagnosis = attitude
+            attitudeDiagnosis = attitude,
+            bonusSentencesCompleted = bonusSentenceCompleted,
+            dailyCompletedCounts = dailyCompletedMap
         )
     }
 
     /**
      * 앱 개선점 및 아동의 취약점 분석 (최근 N일)
+     * - 정상 실행(INFO) SYSTEM 로그는 시스템 오류에서 제외 (실제 ERROR만 집계)
      */
     fun getImprovementDiagnosis(days: Int): AppImprovementDiagnosis {
         val db = readableDatabase
@@ -326,7 +326,6 @@ class AppLogDatabaseHelper(context: Context) :
         var sysErrors = 0
         val recentErrors = mutableListOf<String>()
 
-        // 1. 오답 단어 및 발음 실패 추출
         val studyCursor = db.query(
             TABLE_LOGS,
             arrayOf(COL_EVENT, COL_DETAILS),
@@ -359,7 +358,6 @@ class AppLogDatabaseHelper(context: Context) :
         }
         studyCursor.close()
 
-        // 2. 사용자 이탈/포기 지점 및 에러 추출
         val uxCursor = db.query(
             TABLE_LOGS,
             arrayOf(COL_CATEGORY, COL_LEVEL, COL_EVENT, COL_MESSAGE, COL_DETAILS),
@@ -369,7 +367,6 @@ class AppLogDatabaseHelper(context: Context) :
         )
 
         while (uxCursor.moveToNext()) {
-            val category = uxCursor.getString(0)
             val level = uxCursor.getString(1)
             val event = uxCursor.getString(2)
             val message = uxCursor.getString(3)
@@ -390,7 +387,8 @@ class AppLogDatabaseHelper(context: Context) :
             if (event == "STT_ERROR") {
                 sttErrors++
             }
-            if (level == "ERROR" || category == "SYSTEM") {
+            // 실제 ERROR 레벨 로그만 시스템 오류로 집계 (APP_STARTUP 등 INFO 로그는 제외)
+            if (level == "ERROR") {
                 sysErrors++
                 if (recentErrors.size < 5) {
                     recentErrors.add("[$event] $message")
@@ -407,7 +405,6 @@ class AppLogDatabaseHelper(context: Context) :
             .sortedByDescending { it.second }
             .take(5)
 
-        // 스터디 요약에서 연타 및 초고속 풀이 정보 연계
         val summary = getStudySummary(days)
 
         return AppImprovementDiagnosis(
@@ -422,9 +419,6 @@ class AppLogDatabaseHelper(context: Context) :
         )
     }
 
-    /**
-     * 모든 로그 삭제 (테스트 또는 초기화용)
-     */
     fun clearAllLogs() {
         writableDatabase.delete(TABLE_LOGS, null, null)
     }

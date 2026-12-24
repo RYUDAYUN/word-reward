@@ -142,4 +142,62 @@ class RewardExchangeTest {
         assertFalse(rewardManager.useCoupon(state, "c1"))
         assertEquals(30, state.todayEarnedMinutes)
     }
+
+    @Test
+    fun streakIncrementsOnlyOnConsecutiveDaysAndResetsAfterGap() {
+        val day1 = rewardManager.loadState(todayStrOverride = "2026-12-01")
+        rewardManager.addWordReward(day1, wordId = 1)
+        assertEquals(1, day1.consecutiveDays)
+
+        val day2 = rewardManager.loadState(todayStrOverride = "2026-12-02")
+        assertEquals(1, day2.consecutiveDays)
+        rewardManager.addWordReward(day2, wordId = 2)
+        assertEquals(2, day2.consecutiveDays)
+
+        val day3 = rewardManager.loadState(todayStrOverride = "2026-12-03")
+        val day3Res = rewardManager.addWordReward(day3, wordId = 3)
+        assertEquals(3, day3.consecutiveDays)
+        assertTrue(day3Res.issuedCoupon != null)
+        assertEquals(10, day3Res.issuedCoupon!!.minutes)
+
+        // 5일 건너뛰고 Day 8 접속 -> 스트릭이 이어지지 않고 0으로 초기화됨
+        val day8 = rewardManager.loadState(todayStrOverride = "2026-12-08")
+        assertEquals(0, day8.consecutiveDays)
+        rewardManager.addWordReward(day8, wordId = 4)
+        assertEquals(1, day8.consecutiveDays)
+    }
+
+    @Test
+    fun tickUsageSecondPrevents59SecondAppSwitchBypass() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-10")
+        state.todayEarnedMinutes = 10
+        state.usedSecondsInCurrentMinute = 0
+        rewardManager.saveState(state)
+
+        repeat(50) {
+            val s = rewardManager.loadState(todayStrOverride = "2026-12-10")
+            assertFalse(rewardManager.tickUsageSecond(s))
+        }
+
+        val reloaded = rewardManager.loadState(todayStrOverride = "2026-12-10")
+        assertEquals(50, reloaded.usedSecondsInCurrentMinute)
+        assertEquals(10, reloaded.todayEarnedMinutes)
+
+        repeat(9) {
+            val s = rewardManager.loadState(todayStrOverride = "2026-12-10")
+            assertFalse(rewardManager.tickUsageSecond(s))
+        }
+        val finalTickState = rewardManager.loadState(todayStrOverride = "2026-12-10")
+        assertTrue(rewardManager.tickUsageSecond(finalTickState))
+        assertEquals(9, finalTickState.todayEarnedMinutes)
+        assertEquals(0, finalTickState.usedSecondsInCurrentMinute)
+    }
+
+    @Test
+    fun accuracyBonusCoinsAreAddedAlongsideWordReward() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-11")
+        val initialCoins = state.totalCoins
+        rewardManager.addWordReward(state, wordId = 1, bonusAccuracyCoins = 2)
+        assertEquals(initialCoins + 2, state.totalCoins)
+    }
 }

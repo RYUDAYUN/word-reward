@@ -24,9 +24,10 @@ class AppLoggerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        AppLogger.init(context)
+        AppLogger.flushPendingTasks()
         dbHelper = AppLogDatabaseHelper(context)
         dbHelper.clearAllLogs()
-        AppLogger.init(context)
     }
 
     @org.junit.After
@@ -237,5 +238,28 @@ class AppLoggerTest {
         val report = AppLogger.exportReportAsText(7)
         assertTrue(report.contains("학습 성실도 추적"))
         assertTrue(report.contains("앱 개선 및 취약점 진단"))
+    }
+
+    @Test
+    fun testReportFixesNoDoubleSpamCountAndNoFalseSystemErrors() {
+        val now = System.currentTimeMillis()
+        val todayStr = "2026-12-24"
+
+        // 정상 앱 실행(INFO)은 시스템 오류로 집계되면 안 됨
+        dbHelper.insert(AppLog(timestamp = now - 500, dateStr = todayStr, timeStr = "10:00:00", category = "SYSTEM", level = "INFO", eventName = "APP_STARTUP", message = "앱 시작"))
+        // WORD_STUDY_VIEW도 학습 단어로 정상 집계되어야 함
+        dbHelper.insert(AppLog(timestamp = now - 400, dateStr = todayStr, timeStr = "10:01:00", category = "STUDY", level = "INFO", eventName = "WORD_STUDY_VIEW", message = "열람"))
+        // 연타 감지 1회 + 퀴즈 완료 시 rapidSpamTaps: 1 -> 2가 아닌 1로 집계되어야 함!
+        dbHelper.insert(AppLog(timestamp = now - 300, dateStr = todayStr, timeStr = "10:02:00", category = "STUDY", level = "INFO", eventName = "QUIZ_SPAM_TAP_DETECTED", message = "연타"))
+        dbHelper.insert(AppLog(timestamp = now - 200, dateStr = todayStr, timeStr = "10:02:05", category = "STUDY", level = "INFO", eventName = "QUIZ_CORRECT", message = "정답", details = "{\"durationSec\":4.0,\"rapidSpamTaps\":1}"))
+        dbHelper.insert(AppLog(timestamp = now - 100, dateStr = todayStr, timeStr = "10:03:00", category = "STUDY", level = "INFO", eventName = "BONUS_SENTENCE_COMPLETED", message = "보너스"))
+
+        val summary = dbHelper.getStudySummary(3)
+        val diag = dbHelper.getImprovementDiagnosis(3)
+
+        assertEquals(1, summary.totalWordsStudied)
+        assertEquals(1, summary.rapidSpamTapCount)
+        assertEquals(1, summary.bonusSentencesCompleted)
+        assertEquals(0, diag.systemErrorCount)
     }
 }

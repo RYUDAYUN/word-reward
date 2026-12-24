@@ -9,7 +9,8 @@ import android.telecom.TelecomManager
 
 /**
  * 앱 감지 및 화이트리스트 필터 관리자
- * 전화, 문자, 카카오톡, 시스템 런처, 우리 앱은 절대 차단하지 않음!
+ * - 전화, 문자, 카카오톡, 시스템 런처, 우리 앱은 절대 차단하지 않음
+ * - 분할화면(멀티윈도우) 우회 방어: 최근 이벤트에서 PAUSED/STOPPED 되지 않고 활성 상태인 비-화이트리스트 앱도 감지
  */
 object AppWhitelistManager {
 
@@ -24,10 +25,10 @@ object AppWhitelistManager {
         "com.android.phone",
         "com.android.server.telecom",
         "com.android.incallui",
-        "com.skt.prod.dialer",          // SKT T전화
-        "com.kt.service.cs",            // KT
-        "com.whowho.android",           // 후후 (전화 수신 화면)
-        "com.android.emergency",        // 긴급 SOS / 긴급 전화
+        "com.skt.prod.dialer",            // SKT T전화
+        "com.kt.service.cs",              // KT
+        "com.whowho.android",             // 후후 (전화 수신 화면)
+        "com.android.emergency",          // 긴급 SOS / 긴급 전화
         "com.sec.android.app.callsetting", // 통화 설정
 
         // 메신저 (카카오톡, 문자)
@@ -36,7 +37,7 @@ object AppWhitelistManager {
         "com.google.android.apps.messaging",
         "com.android.mms",
 
-        // 시스템 런처 및 설정 (설정 차단 시 휴대폰 먹통 방지 — 삭제/보안 설정은 접근성 서비스가 정밀 차단)
+        // 시스템 런처 및 설정 (삭제/시간/보안 설정은 접근성 서비스가 정밀 차단)
         "com.sec.android.app.launcher",
         "com.google.android.apps.nexuslauncher",
         "com.android.launcher",
@@ -53,7 +54,6 @@ object AppWhitelistManager {
         if (packageName.isEmpty()) return true
         if (WHITELIST_PACKAGES.contains(packageName)) return true
 
-        // 시스템 기본 다이얼러 동적 감지 (제조사 및 서드파티 기본 전화 앱 지원)
         if (context != null) {
             val now = System.currentTimeMillis()
             if (now - lastDialerCheckTime > 30000 || cachedDefaultDialer == null) {
@@ -87,37 +87,54 @@ object AppWhitelistManager {
     }
 
     /**
-     * 현재 사용자가 보고 있는 최상단(Foreground) 앱 패키지명 감지
-     * - 최신 UsageEvents 역순 탐색
-     * - 미검출 시 queryUsageStats 최종 사용 시각 기준 fallback
+     * 현재 실행 중인 최상단 앱 감지 (멀티윈도우/분할화면에서 비허용 앱 동시 실행도 탐지)
      */
     fun getForegroundApp(context: Context): String {
         try {
             val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
             val time = System.currentTimeMillis()
 
-            // 1차 전략: 최근 30초 내 UsageEvents 에서 최신 ACTIVITY_RESUMED 탐색
-            val usageEvents = usageStatsManager.queryEvents(time - 1000 * 30, time)
+            // 1차 전략: 최근 60초 내 UsageEvents로 현재 활성(RESUMED 후 PAUSED/STOPPED 안 된) 앱 추적
+            val usageEvents = usageStatsManager.queryEvents(time - 1000 * 60, time)
             val event = UsageEvents.Event()
             var lastForegroundApp = ""
             var lastEventTime = 0L
+            val activePackages = LinkedHashMap<String, Long>() // pkg -> lastResumedMs
 
             while (usageEvents.hasNextEvent()) {
                 usageEvents.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                    if (event.timeStamp >= lastEventTime) {
-                        lastForegroundApp = event.packageName
-                        lastEventTime = event.timeStamp
+                val pkg = event.packageName ?: continue
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> {
+                        activePackages[pkg] = event.timeStamp
+                        if (event.timeStamp >= lastEventTime) {
+                            lastForegroundApp = pkg
+                            lastEventTime = event.timeStamp
+                        }
+                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.ACTIVITY_STOPPED -> {
+                        val resumedAt = activePackages[pkg]
+                        if (resumedAt != null && event.timeStamp >= resumedAt) {
+                            activePackages.remove(pkg)
+                        }
                     }
                 }
+            }
+
+            // 분할화면/팝업 보기 방어: 비허용 앱이 여전히 활성 상태(PAUSED/STOPPED 없음)라면 해당 앱 반환
+            val activeBlocked = activePackages.entries
+                .filter { !isWhitelisted(it.key, context) }
+                .maxByOrNull { it.value }
+            if (activeBlocked != null) {
+                return activeBlocked.key
             }
 
             if (lastForegroundApp.isNotEmpty()) {
                 return lastForegroundApp
             }
 
-            // 2차 전략: queryUsageStats 에서 lastTimeUsed 최댓값 찾기
+            // 2차 전략: queryUsageStats 에서 최근 30초 내 lastTimeUsed 최댓값 찾기
             val stats = usageStatsManager.queryUsageStats(
                 UsageStatsManager.INTERVAL_DAILY,
                 time - 1000 * 60,
@@ -125,7 +142,7 @@ object AppWhitelistManager {
             )
             if (!stats.isNullOrEmpty()) {
                 val recent = stats.maxByOrNull { it.lastTimeUsed }
-                if (recent != null && recent.lastTimeUsed > 0) {
+                if (recent != null && recent.lastTimeUsed >= time - 30_000L) {
                     return recent.packageName
                 }
             }

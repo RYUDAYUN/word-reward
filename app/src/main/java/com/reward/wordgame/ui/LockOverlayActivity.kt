@@ -114,6 +114,16 @@ class LockOverlayActivity : AppCompatActivity() {
     }
 
     private fun showPinDialog() {
+        val lockoutSec = pinManager.getLockoutRemainingSeconds()
+        if (lockoutSec > 0) {
+            Toast.makeText(
+                this,
+                "⏳ 비밀번호 5회 오류로 ${lockoutSec}초 후 다시 시도할 수 있어요.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             hint = "보호자 6자리 PIN 입력"
@@ -153,8 +163,14 @@ class LockOverlayActivity : AppCompatActivity() {
                     }
                     finish()
                 } else {
+                    val remLock = pinManager.getLockoutRemainingSeconds()
                     AppLogger.logBlocker("PARENT_PIN_UNLOCK_FAIL", "보호자 PIN 번호 불일치 입력 시도")
-                    Toast.makeText(this, "❌ 비밀번호가 올바르지 않습니다.", Toast.LENGTH_SHORT).show()
+                    val msg = if (remLock > 0) {
+                        "🔒 비밀번호 5회 연속 오류로 ${remLock}초간 잠깁니다."
+                    } else {
+                        "❌ 비밀번호가 올바르지 않습니다."
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("취소", null)

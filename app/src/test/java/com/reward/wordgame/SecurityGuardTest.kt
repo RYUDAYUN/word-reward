@@ -115,4 +115,41 @@ class SecurityGuardTest {
         SecurityGuardManager.disableParentBypass(context)
         assertFalse(SecurityGuardManager.isParentBypassActive(context, baseTime + 1_000L))
     }
+
+    @Test
+    fun blocksDateTimeSettingsToPreventClockTampering() {
+        val koReason = UninstallGuardAccessibilityService.shouldBlockScreen(
+            packageName = "com.samsung.android.settings",
+            visibleTexts = listOf("일반", "날짜 및 시간", "날짜 및 시간 자동 설정")
+        )
+        assertEquals(BlockReason.DATE_TIME_TAMPER, koReason)
+
+        val enReason = UninstallGuardAccessibilityService.shouldBlockScreen(
+            packageName = "com.android.settings",
+            visibleTexts = listOf("System", "Date & time", "Set time automatically")
+        )
+        assertEquals(BlockReason.DATE_TIME_TAMPER, enReason)
+    }
+
+    @Test
+    fun parentPinSupportsCustomUpdateAndBruteForceLockout() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val pinManager = com.reward.wordgame.service.ParentPinManager(context)
+        val baseTime = 1_700_000_000_000L
+
+        assertTrue(pinManager.updatePin("246810"))
+        assertFalse(pinManager.updatePin("123")) // 6자리 미만 거부
+        assertTrue(pinManager.verifyPin("246810", baseTime))
+
+        // 5회 연속 오입력 -> 30초 잠금
+        repeat(5) {
+            assertFalse(pinManager.verifyPin("000000", baseTime + it * 100L))
+        }
+        assertTrue(pinManager.isLockedOut(baseTime + 1_000L))
+        assertFalse(pinManager.verifyPin("246810", baseTime + 5_000L))
+
+        // 30초 경과 후 정상 인증 가능
+        assertFalse(pinManager.isLockedOut(baseTime + 35_000L))
+        assertTrue(pinManager.verifyPin("246810", baseTime + 35_000L))
+    }
 }

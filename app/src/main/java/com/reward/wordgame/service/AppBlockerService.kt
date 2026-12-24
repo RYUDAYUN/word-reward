@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.reward.wordgame.MainActivity
@@ -14,26 +15,30 @@ import com.reward.wordgame.ui.LockOverlayActivity
 
 /**
  * 24시간 실시간 앱 감시 및 사용 시간 카운트다운 포그라운드 서비스
- * 1. 1초마다 현재 실행 중인 앱을 감시
- * 2. 게임/유튜브 등 비-화이트리스트 앱 사용 중이면 '적립된 게임 시간'을 초 단위로 차감
- * 3. 5분 전 및 1분 전 플로팅 토스트 + TTS 음성 사전 경고
- * 4. 잔여 시간이 0분이면 즉시 LockOverlayActivity를 띄워 차단!
+ * 1. 1초마다 현재 실행 중인 앱을 감시 (화면 꺼짐/잠금화면 상태에서는 차감·차단 중지)
+ * 2. 게임/유튜브 등 비-화이트리스트 앱 사용 중이면 '적립된 게임 시간'을 초 단위로 영속 누적 차감
+ *    (화이트리스트 앱으로 잠깐 전환해도 누적 초가 유지되어 59초 꼼수 원천 차단)
+ * 3. 알림 갱신은 15초 간격 또는 분 변화·경고 시에만 수행해 배터리 소모 최소화
+ * 4. 5분 전 및 1분 전 플로팅 토스트 + TTS 음성 사전 경고
+ * 5. 잔여 시간이 0분이면 즉시 LockOverlayActivity를 띄워 차단
  */
 class AppBlockerService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var rewardManager: RewardPreferencesManager
-    private var secondCounter = 0
 
-    // 사전 경고용 TTS 및 플래그 관리
     private var ttsService: AndroidTTSService? = null
     private var warned5Min = false
     private var warned1Min = false
     private var lastLockTriggerMs = 0L
+    private var lastNotifUpdateMs = 0L
+    private var lastNotifText = ""
+    private var wasUsingBlockedApp = false
 
     companion object {
         private const val CHANNEL_ID = "word_reward_blocker_channel"
         private const val NOTIF_ID = 2026
+        private const val NOTIF_THROTTLE_MS = 15_000L
 
         fun start(context: Context) {
             try {
@@ -62,13 +67,11 @@ class AppBlockerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 앱이 메모리에서 강제 종료되거나 프로세스가 죽어도 안드로이드 시스템이 자동으로 다시 살려냄
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // 사용자가 최근 앱 목록(태스크 스위처)에서 스와이프하여 앱을 날렸을 때 서비스 재기동
         try {
             val restartServiceIntent = Intent(applicationContext, AppBlockerService::class.java)
             restartServiceIntent.setPackage(packageName)
@@ -86,58 +89,70 @@ class AppBlockerService : Service() {
         handler.post(object : Runnable {
             override fun run() {
                 checkAndEnforceAppUsage()
-                handler.postDelayed(this, 1000) // 1초마다 실시간 체크
+                handler.postDelayed(this, 1000)
             }
         })
     }
 
+    private fun isScreenActiveAndUnlocked(): Boolean {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isInteractive = powerManager?.isInteractive ?: true
+        if (!isInteractive) return false
+
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isLocked = keyguardManager?.isKeyguardLocked ?: false
+        return !isLocked
+    }
+
     private fun checkAndEnforceAppUsage() {
+        // 화면이 꺼져 있거나 잠금 화면이면 게임 시간 차감 및 잠금 오버레이 호출 중지
+        if (!isScreenActiveAndUnlocked()) {
+            if (wasUsingBlockedApp) {
+                wasUsingBlockedApp = false
+                val state = rewardManager.loadState()
+                updateNotification("남은 게임 시간: ${state.todayEarnedMinutes}분 (화면 꺼짐 대기)", force = true)
+            }
+            return
+        }
+
         val currentFgApp = AppWhitelistManager.getForegroundApp(this)
         val isWhitelisted = AppWhitelistManager.isWhitelisted(currentFgApp, this)
 
         val state = rewardManager.loadState()
         val remainingMinutes = state.todayEarnedMinutes
 
-        if (currentFgApp.isNotEmpty()) {
-            android.util.Log.d("AppBlockerService", "FG App: $currentFgApp | Whitelisted: $isWhitelisted | Rem: ${remainingMinutes}m")
-        }
-
         if (!isWhitelisted && currentFgApp.isNotEmpty()) {
-            // 게임이나 다른 오락 앱 실행 중인 경우!
+            wasUsingBlockedApp = true
             if (remainingMinutes <= 0) {
-                // 잔여 시간 0분 ➔ 즉각 차단 화면 띄우기!
                 triggerLockScreen(currentFgApp)
             } else {
-                // 게임 진입 시점 사전 경고 체크 (5분/1분 진입)
                 checkTimeWarnings(remainingMinutes)
 
-                // 시간 차감 (60초 누적 시 1분 차감)
-                secondCounter++
-                val secondsLeftInMinute = 60 - secondCounter
-                val displayMinutes = (remainingMinutes - 1).coerceAtLeast(0)
-                updateNotification("⏳ 남은 시간: ${displayMinutes}분 ${secondsLeftInMinute}초 (사용 중)")
+                // 누적 초(usedSecondsInCurrentMinute)를 유지해 59초 앱 전환 꼼수 차단
+                val deductedMinute = rewardManager.tickUsageSecond(state)
+                val secondsLeftInMinute = (60 - state.usedSecondsInCurrentMinute).coerceIn(1, 60)
+                val displayMinutes = (state.todayEarnedMinutes - 1).coerceAtLeast(0)
 
-                if (secondCounter >= 60) {
-                    secondCounter = 0
-                    state.todayEarnedMinutes = (state.todayEarnedMinutes - 1).coerceAtLeast(0)
-                    rewardManager.saveState(state)
-                    updateNotification("남은 게임 시간: ${state.todayEarnedMinutes}분")
+                if (deductedMinute) {
+                    updateNotification("남은 게임 시간: ${state.todayEarnedMinutes}분", force = true)
                     AppLogger.logBlocker(
                         "TIME_DEDUCTED",
                         "비허용 앱($currentFgApp) 사용으로 1분 차감됨 (잔여: ${state.todayEarnedMinutes}분)",
                         mapOf("package" to currentFgApp, "remainingMinutes" to state.todayEarnedMinutes)
                     )
-
-                    // 1분 차감 완료 직후 사전 경고 체크
                     checkTimeWarnings(state.todayEarnedMinutes)
-
                     if (state.todayEarnedMinutes <= 0) {
                         triggerLockScreen(currentFgApp)
                     }
+                } else {
+                    updateNotification(
+                        "⏳ 남은 시간: ${displayMinutes}분 ${secondsLeftInMinute}초 (사용 중)",
+                        force = false
+                    )
                 }
             }
         } else {
-            // 화이트리스트 앱(카톡, 전화, 단어앱) 사용 중에는 시간 차감하지 않음
+            // 화이트리스트 앱 사용 중에는 차감 중지 (단, 누적 초는 초기화하지 않고 보존!)
             if (remainingMinutes > 5) {
                 warned5Min = false
                 warned1Min = false
@@ -145,16 +160,14 @@ class AppBlockerService : Service() {
                 warned1Min = false
             }
 
-            if (secondCounter > 0) {
-                secondCounter = 0
-                updateNotification("남은 게임 시간: ${remainingMinutes}분 (대기 중)")
+            if (wasUsingBlockedApp) {
+                wasUsingBlockedApp = false
+                rewardManager.persistPartialSeconds(state)
+                updateNotification("남은 게임 시간: ${remainingMinutes}분 (대기 중)", force = true)
             }
         }
     }
 
-    /**
-     * 5분 전 및 1분 전 아이가 대비할 수 있도록 음성 및 플로팅 토스트 경고 발송
-     */
     private fun checkTimeWarnings(remainingMinutes: Int) {
         if (remainingMinutes > 5) {
             warned5Min = false
@@ -182,16 +195,11 @@ class AppBlockerService : Service() {
             "TIME_WARNING_ALERT",
             "시간 부족 사전 알림 발송: $toastText"
         )
-        // 1. 친절한 원어민 톤의 한국어 음성 안내 (TTS)
         ttsService?.speakKorean(ttsText)
-
-        // 2. 화면 상단 플로팅 토스트 안내
         handler.post {
             Toast.makeText(applicationContext, toastText, Toast.LENGTH_LONG).show()
         }
-
-        // 3. 상단 상태바 알림 업데이트
-        updateNotification(toastText)
+        updateNotification(toastText, force = true)
     }
 
     private fun triggerLockScreen(blockedApp: String) {
@@ -242,7 +250,13 @@ class AppBlockerService : Service() {
             .build()
     }
 
-    private fun updateNotification(text: String) {
+    private fun updateNotification(text: String, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && text == lastNotifText) return
+        if (!force && now - lastNotifUpdateMs < NOTIF_THROTTLE_MS) return
+        lastNotifUpdateMs = now
+        lastNotifText = text
+
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIF_ID, createNotification(text))
     }

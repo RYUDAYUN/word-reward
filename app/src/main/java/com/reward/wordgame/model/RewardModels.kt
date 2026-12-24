@@ -41,10 +41,15 @@ object RewardConfig {
     const val STREAK_7_BONUS_MINUTES = 20 // 7일 연속 달성(및 매 7일) 시 20분 쿠폰
     const val COIN_EXCHANGE_BONUS_MINUTES = 10 // 코인 교환 시 추가 게임 시간 (+10분)
     const val COIN_EXCHANGE_BASE_COST = 100    // 오늘 첫 교환 비용 (100코인)
-    const val COIN_EXCHANGE_STEP_COST = 100    // 교환할 때마다 증가하는 비용 (+100코인 누진)
+    const val MAX_DAILY_COIN_EXCHANGES = 3     // 하루 최대 3회 교환 (+30분)
+
+    fun canExchangeMoreToday(todayExchangeCount: Int): Boolean {
+        return todayExchangeCount < MAX_DAILY_COIN_EXCHANGES
+    }
 
     fun getNextCoinExchangeCost(todayExchangeCount: Int): Int {
-        return COIN_EXCHANGE_BASE_COST + (todayExchangeCount.coerceAtLeast(0) * COIN_EXCHANGE_STEP_COST)
+        val step = todayExchangeCount.coerceAtLeast(0).coerceAtMost(20)
+        return COIN_EXCHANGE_BASE_COST * (1 shl step)
     }
 
     fun isWeekend(calendar: Calendar = Calendar.getInstance()): Boolean {

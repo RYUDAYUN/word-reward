@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#F8FAFC">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📚 나의 단어 도감 &amp; 테마 선택"
+            android:textColor="#1E1B4B"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="12dp" />
+
+        <!-- 전체 마스터리 요약 카드 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#1E1B4B"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:id="@+id/tvDexOverallTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="👑 마스터 0개 · 🌱 학습 중 0 / 1,300단어"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/dexOverallProgress"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="10dp"
+                android:layout_marginTop="10dp"
+                android:max="1300"
+                android:progress="0"
+                android:progressTint="#34D399" />
+
+            <TextView
+                android:id="@+id/tvDexBadgeRule"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🥉 5단어 브론즈 · 🥈 15단어 실버 · 🥇 35단어 골드 · 👑 50단어 마스터"
+                android:textColor="#A5B4FC"
+                android:textSize="11sp"
+                android:layout_marginTop="8dp" />
+        </LinearLayout>
+
+        <!-- 취약 단어 집중 복습 버튼 -->
+        <Button
+            android:id="@+id/btnReviewWeakWords"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="🩹 틀렸던 취약 단어 집중 복습하기 (0개)"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#E11D48"
+            android:layout_marginBottom="14dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="🎯 배우고 싶은 테마를 터치해 바로 도전해보세요!"
+            android:textColor="#475569"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
+
+        <!-- 26개 카테고리 도감 리스트 컨테이너 -->
+        <LinearLayout
+            android:id="@+id/dexCategoryContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+    </LinearLayout>
+</ScrollView>

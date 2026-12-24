@@ -45,18 +45,17 @@
                     android:id="@+id/tvGameTime"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="0분 / 40분"
+                    android:text="0분 / 90분"
                     android:textColor="#38BDF8"
-                    android:textSize="19sp"
-                    android:textStyle="bold"
-                    android:maxLines="1" />
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/tvStreak"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="🔥 1일 연속"
+                android:text="🔥 0일 연속"
                 android:textColor="#FFFFFF"
                 android:background="#312E81"
                 android:paddingHorizontal="10dp"
@@ -85,7 +84,7 @@
             android:layout_width="match_parent"
             android:layout_height="8dp"
             android:layout_marginTop="12dp"
-            android:max="40"
+            android:max="90"
             android:progress="0"
             android:progressTint="#38BDF8" />
 
@@ -98,7 +97,7 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- ==================== 1. 홈 / 로비 뷰 (단어 10개 세트 시작 버튼) ==================== -->
+    <!-- ==================== 1. 홈 / 로비 뷰 ==================== -->
     <ScrollView
         android:id="@+id/viewHome"
         android:layout_width="match_parent"
@@ -111,22 +110,49 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:gravity="center"
-            android:paddingHorizontal="24dp"
-            android:paddingVertical="16dp">
+            android:gravity="center_horizontal"
+            android:paddingHorizontal="20dp"
+            android:paddingVertical="12dp">
+
+            <!-- 필수 권한 미허용 보호자 경고 배너 -->
+            <TextView
+                android:id="@+id/tvPermissionBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⚠️ 게임 시간 차단이 작동하려면 필수 권한(사용 정보/오버레이) 허용이 필요합니다. 하단 [보호자 설정]을 눌러주세요."
+                android:textColor="#991B1B"
+                android:background="#FEE2E2"
+                android:padding="12dp"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="📚"
-                android:textSize="56sp" />
+                android:textSize="48sp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="오늘의 단어 챌린지"
                 android:textColor="#1E293B"
-                android:textSize="24sp"
+                android:textSize="23sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/tvHomeThemeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🎯 추천 테마: 동물 &amp; 곤충 · Lv.1 기초"
+                android:textColor="#4338CA"
+                android:background="#EEF2FF"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="5dp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:layout_marginTop="8dp" />
 
@@ -134,32 +160,73 @@
                 android:id="@+id/tvHomeSubtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="단어 10개를 재미있게 배우고,\n퍼즐 퀴즈를 맞춰서 게임 시간을 충전해요!"
+                android:text="5단어씩 가볍게 집중 학습하고,\n맞춤 퀴즈로 게임 시간과 콤보 코인을 모아봐요!"
                 android:textColor="#64748B"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:gravity="center"
                 android:layout_marginTop="6dp" />
 
             <Button
                 android:id="@+id/btnStartStudySession"
                 android:layout_width="match_parent"
-                android:layout_height="60dp"
-                android:text="🚀 단어 10개 배우기 시작!"
+                android:layout_height="58dp"
+                android:text="🚀 단어 5개 집중 배우기 시작!"
                 android:textSize="17sp"
                 android:textStyle="bold"
                 android:backgroundTint="#4F46E5"
                 android:textColor="#FFFFFF"
-                android:layout_marginTop="20dp" />
+                android:layout_marginTop="14dp" />
 
             <TextView
                 android:id="@+id/tvQueueStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="⏰ 복습 예정 단어 0개 • 🌱 새로운 단어 10개"
+                android:text="⏰ 복습 대상 단어 0개 • 🌱 새로운 단어 5개"
                 android:textColor="#059669"
                 android:textSize="13sp"
                 android:textStyle="bold"
-                android:layout_marginTop="12dp" />
+                android:layout_marginTop="10dp" />
+
+            <!-- 나의 단어 도감 진행 요약 카드 -->
+            <LinearLayout
+                android:id="@+id/cardHomeMastery"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="#FFFFFF"
+                android:padding="14dp"
+                android:layout_marginTop="14dp">
+
+                <TextView
+                    android:id="@+id/tvHomeMasterySummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🏆 나의 단어 도감: 배운 단어 0 / 1,300 (마스터 0)"
+                    android:textColor="#1E293B"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <ProgressBar
+                    android:id="@+id/homeMasteryProgressBar"
+                    style="@android:style/Widget.ProgressBar.Horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="8dp"
+                    android:max="1300"
+                    android:progress="0"
+                    android:progressTint="#10B981" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnOpenWordDex"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="📚 나의 단어 도감 &amp; 테마 선택"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="#065F46"
+                android:backgroundTint="#D1FAE5"
+                android:layout_marginTop="10dp" />
 
             <Button
                 android:id="@+id/btnOpenRewardShop"
@@ -170,7 +237,7 @@
                 android:textStyle="bold"
                 android:textColor="#92400E"
                 android:backgroundTint="#FEF3C7"
-                android:layout_marginTop="12dp" />
+                android:layout_marginTop="8dp" />
 
             <Button
                 android:id="@+id/btnOpenReport"
@@ -195,7 +262,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== 2. 단어 학습 뷰 (10단어 차례대로 학습) ==================== -->
+    <!-- ==================== 2. 단어 학습 뷰 (5단어 집중 학습) ==================== -->
     <ScrollView
         android:id="@+id/viewStudy"
         android:layout_width="match_parent"
@@ -213,19 +280,18 @@
             android:padding="20dp"
             android:layout_marginVertical="8dp">
 
-            <!-- 학습 세트 진행률 표시 (예: 단어 1 / 10) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:layout_marginBottom="12dp">
+                android:layout_marginBottom="10dp">
 
                 <TextView
                     android:id="@+id/tvStudyProgress"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="단어 학습 1 / 10"
+                    android:text="단어 학습 1 / 5"
                     android:textColor="#4F46E5"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -252,7 +318,7 @@
                 android:id="@+id/tvCategory"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="동물 &amp; 곤충"
+                android:text="동물 &amp; 곤충 · Lv.1"
                 android:textColor="#4F46E5"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -265,8 +331,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🐶"
-                android:textSize="64sp"
-                android:layout_marginVertical="8dp" />
+                android:textSize="60sp"
+                android:layout_marginVertical="6dp" />
 
             <TextView
                 android:id="@+id/tvEnglishWord"
@@ -274,10 +340,22 @@
                 android:layout_height="wrap_content"
                 android:text="dog"
                 android:textColor="#0F172A"
-                android:textSize="38sp"
+                android:textSize="36sp"
                 android:textStyle="bold" />
 
-            <!-- 12살 아동 맞춤 한글 발음 표기 -->
+            <!-- 음절 분절 & 파닉스/묵음 가이드 -->
+            <TextView
+                android:id="@+id/tvPhonicsSyllables"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="el · e · phant"
+                android:textColor="#4338CA"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp"
+                android:visibility="gone" />
+
+            <!-- 2회독 Fading 적용 한글 발음 보조 -->
             <TextView
                 android:id="@+id/tvPronunciation"
                 android:layout_width="wrap_content"
@@ -287,7 +365,7 @@
                 android:background="#FEF3C7"
                 android:paddingHorizontal="14dp"
                 android:paddingVertical="6dp"
-                android:textSize="16sp"
+                android:textSize="15sp"
                 android:textStyle="bold"
                 android:layout_marginTop="6dp" />
 
@@ -297,7 +375,7 @@
                 android:layout_height="wrap_content"
                 android:text="개, 강아지"
                 android:textColor="#334155"
-                android:textSize="24sp"
+                android:textSize="23sp"
                 android:textStyle="bold"
                 android:layout_marginTop="8dp" />
 
@@ -310,12 +388,11 @@
                 android:gravity="center_horizontal"
                 android:visibility="visible">
 
-                <!-- TTS 버튼 행 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:layout_marginTop="16dp">
+                    android:layout_marginTop="14dp">
 
                     <Button
                         android:id="@+id/btnTtsEn"
@@ -338,7 +415,6 @@
                         android:textColor="#334155" />
                 </LinearLayout>
 
-                <!-- 발음 도전 STT 버튼 -->
                 <Button
                     android:id="@+id/btnRecordMic"
                     android:layout_width="match_parent"
@@ -348,21 +424,31 @@
                     android:textColor="#FFFFFF"
                     android:textStyle="bold"
                     android:textSize="15sp"
-                    android:layout_marginTop="14dp" />
+                    android:layout_marginTop="12dp" />
 
-                <!-- 결과 피드백 텍스트 -->
+                <!-- 조용한 환경/오프라인용 자가 확인 버튼 (무지성 스킵 방지 + 막힘 해소) -->
+                <Button
+                    android:id="@+id/btnConfirmReadAloud"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:text="🗣️ 큰 소리로 따라 읽었어요!"
+                    android:backgroundTint="#F1F5F9"
+                    android:textColor="#475569"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="8dp" />
+
                 <TextView
                     android:id="@+id/tvFeedback"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="큰 소리로 자신 있게 읽어보세요!"
+                    android:text="원어민 발음을 듣고 큰 소리로 따라 읽어보세요!"
                     android:textColor="#059669"
                     android:textSize="14sp"
                     android:textStyle="bold"
                     android:gravity="center"
                     android:layout_marginTop="8dp" />
 
-                <!-- 2단계(예문 퍼즐)로 넘어가는 버튼 -->
                 <Button
                     android:id="@+id/btnGoToSentenceStep"
                     android:layout_width="match_parent"
@@ -372,10 +458,10 @@
                     android:textColor="#FFFFFF"
                     android:textStyle="bold"
                     android:textSize="15sp"
-                    android:layout_marginTop="16dp" />
+                    android:layout_marginTop="14dp" />
             </LinearLayout>
 
-            <!-- [STEP 2] 예문 퍼즐 카드 (단어 학습 직후 해당 단어의 예문 퍼즐 완성) -->
+            <!-- [STEP 2] 예문 퍼즐 카드 (대문자/마침표 치트키 제거!) -->
             <LinearLayout
                 android:id="@+id/cardStudySentence"
                 android:layout_width="match_parent"
@@ -390,12 +476,11 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="📖 2단계: 문장 속 단어 완성 퍼즐"
+                    android:text="📖 2단계: 문장 어순 완성 퍼즐"
                     android:textColor="#4F46E5"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
-                <!-- 예문 한국어 뜻 -->
                 <TextView
                     android:id="@+id/tvStudySentenceKo"
                     android:layout_width="wrap_content"
@@ -407,18 +492,16 @@
                     android:gravity="center"
                     android:layout_marginTop="8dp" />
 
-                <!-- 예문 TTS 힌트 듣기 -->
                 <Button
                     android:id="@+id/btnStudySentenceListen"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:text="🔊 문장 소리 힌트 듣기"
                     android:textSize="12sp"
                     android:backgroundTint="#EEF2FF"
                     android:textColor="#4F46E5"
                     android:layout_marginTop="8dp" />
 
-                <!-- 슬롯들 -->
                 <com.google.android.material.chip.ChipGroup
                     android:id="@+id/chipGroupStudySentenceSlots"
                     android:layout_width="wrap_content"
@@ -429,12 +512,11 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="조각을 차례대로 터치해 문장을 완성하세요!"
+                    android:text="영어 뜻을 생각하며 알맞은 순서대로 터치하세요!"
                     android:textColor="#64748B"
                     android:textSize="12sp"
                     android:layout_marginTop="10dp" />
 
-                <!-- 섞여 있는 조각들 -->
                 <com.google.android.material.chip.ChipGroup
                     android:id="@+id/chipGroupStudySentencePieces"
                     android:layout_width="wrap_content"
@@ -442,7 +524,6 @@
                     android:layout_gravity="center_horizontal"
                     android:layout_marginTop="10dp" />
 
-                <!-- 리셋 버튼 & 피드백 -->
                 <Button
                     android:id="@+id/btnResetStudySentence"
                     android:layout_width="wrap_content"
@@ -464,7 +545,6 @@
                     android:gravity="center"
                     android:layout_marginTop="8dp" />
 
-                <!-- 예문 완성 시 활성화되는 다음 버튼 -->
                 <Button
                     android:id="@+id/btnNextWordAfterSentence"
                     android:layout_width="match_parent"
@@ -478,7 +558,6 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <!-- 이전 단어로 가기 버튼 (학습 진행 보조) -->
             <Button
                 android:id="@+id/btnPrev"
                 android:layout_width="wrap_content"
@@ -492,7 +571,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== 3. 퀴즈 뷰 (10단어 퍼즐 퀴즈 단계) ==================== -->
+    <!-- ==================== 3. 적응형 퀴즈 뷰 (4종 퀴즈 지원) ==================== -->
     <ScrollView
         android:id="@+id/viewQuiz"
         android:layout_width="match_parent"
@@ -510,7 +589,6 @@
             android:padding="20dp"
             android:layout_marginVertical="8dp">
 
-            <!-- 퀴즈 번호 및 획득 점수 헤더 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -521,10 +599,24 @@
                     android:id="@+id/tvQuizProgress"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="🧩 퀴즈 1 / 10"
+                    android:text="🧩 퀴즈 1 / 5"
                     android:textColor="#DC2626"
                     android:textSize="15sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvQuizCombo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🔥 2 COMBO!"
+                    android:textColor="#EA580C"
+                    android:background="#FFEDD5"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="3dp"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:layout_marginStart="8dp"
+                    android:visibility="gone" />
 
                 <View
                     android:layout_width="0dp"
@@ -537,33 +629,59 @@
                     android:layout_height="wrap_content"
                     android:text="⭐ 획득 점수: 0점"
                     android:textColor="#B45309"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:background="#FEF3C7"
                     android:paddingHorizontal="10dp"
                     android:paddingVertical="4dp" />
             </LinearLayout>
 
+            <!-- 적응형 퀴즈 유형 배지 -->
+            <TextView
+                android:id="@+id/tvQuizModeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🎧 듣고 뜻 고르기"
+                android:textColor="#4338CA"
+                android:background="#EEF2FF"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="4dp"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:layout_marginTop="10dp" />
+
             <TextView
                 android:id="@+id/tvQuizEmoji"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🐶"
-                android:textSize="64sp"
-                android:layout_marginTop="12dp"
+                android:textSize="58sp"
+                android:layout_marginTop="10dp"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnQuizEmojiHint"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:text="🖼️ 그림 힌트 보기"
                 android:textSize="12sp"
                 android:backgroundTint="#FEF3C7"
                 android:textColor="#92400E"
-                android:layout_marginTop="12dp" />
+                android:layout_marginTop="10dp" />
 
-            <!-- 한국어 힌트 & 소리 듣기 -->
+            <!-- 읽기 4지선다용 큰 영어 단어 표시 -->
+            <TextView
+                android:id="@+id/tvQuizEnglishPrompt"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="elephant"
+                android:textColor="#0F172A"
+                android:textSize="36sp"
+                android:textStyle="bold"
+                android:layout_marginTop="10dp"
+                android:visibility="gone" />
+
+            <!-- 철자 퀴즈용 한국어 뜻 & 발음 힌트 -->
             <TextView
                 android:id="@+id/tvQuizMeaning"
                 android:layout_width="wrap_content"
@@ -578,55 +696,118 @@
                 android:id="@+id/tvQuizPronHint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="소리 힌트: [독]"
+                android:text="소리 힌트: [ 🙈 터치해서 열기 ]"
                 android:textColor="#64748B"
                 android:textSize="14sp"
+                android:paddingVertical="4dp"
                 android:layout_marginTop="4dp" />
 
             <Button
                 android:id="@+id/btnQuizListen"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:text="🔊 발음 다시 듣기"
-                android:textSize="12sp"
+                android:layout_height="40dp"
+                android:text="🔊 원어민 발음 듣기"
+                android:textSize="13sp"
+                android:textStyle="bold"
                 android:backgroundTint="#EEF2FF"
                 android:textColor="#4F46E5"
                 android:layout_marginTop="10dp" />
 
-            <!-- 맞춘 글자 들어가는 타일 슬롯들 -->
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupAnswerSlots"
-                android:layout_width="wrap_content"
+            <!-- [유형 A/B] 4지선다 보기 영역 -->
+            <LinearLayout
+                android:id="@+id/layoutQuizMultipleChoice"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="20dp" />
+                android:orientation="vertical"
+                android:layout_marginTop="16dp"
+                android:visibility="gone">
 
-            <TextView
-                android:id="@+id/tvQuizGuide"
-                android:layout_width="wrap_content"
+                <Button
+                    android:id="@+id/btnQuizChoice1"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="1. 보기"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#F1F5F9"
+                    android:textColor="#1E293B"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnQuizChoice2"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="2. 보기"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#F1F5F9"
+                    android:textColor="#1E293B"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnQuizChoice3"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="3. 보기"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#F1F5F9"
+                    android:textColor="#1E293B"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnQuizChoice4"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="4. 보기"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#F1F5F9"
+                    android:textColor="#1E293B" />
+            </LinearLayout>
+
+            <!-- [유형 C/D] 빈칸 파닉스 철자 & 전체 철자 퍼즐 영역 -->
+            <LinearLayout
+                android:id="@+id/layoutQuizSpellingArea"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="아래 글자 조각을 올바른 순서대로 터치하세요!"
-                android:textColor="#64748B"
-                android:textSize="13sp"
-                android:layout_marginTop="12dp" />
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:visibility="visible">
 
-            <!-- 섞여 있는 알파벳 조각들 -->
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupScrambledPieces"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="12dp" />
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupAnswerSlots"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="18dp" />
 
-            <Button
-                android:id="@+id/btnResetQuizPuzzle"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:text="🔄 퍼즐 다시 풀기"
-                android:textSize="12sp"
-                android:backgroundTint="#F87171"
-                android:textColor="#FFFFFF"
-                android:layout_marginTop="12dp" />
+                <TextView
+                    android:id="@+id/tvQuizGuide"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="아래 글자 조각을 올바른 순서대로 터치하세요!"
+                    android:textColor="#64748B"
+                    android:textSize="13sp"
+                    android:layout_marginTop="12dp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupScrambledPieces"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="12dp" />
+
+                <Button
+                    android:id="@+id/btnResetQuizPuzzle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:text="🔄 퍼즐 다시 풀기"
+                    android:textSize="12sp"
+                    android:backgroundTint="#F87171"
+                    android:textColor="#FFFFFF"
+                    android:layout_marginTop="12dp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvQuizFeedback"
@@ -642,7 +823,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== 4. 보너스 문장 완성 퀴즈 뷰 (예문 통으로 순서 맞추기) ==================== -->
+    <!-- ==================== 4. 보너스 문장 챌린지 뷰 (문장 빈칸 / 어순) ==================== -->
     <ScrollView
         android:id="@+id/viewSentenceQuiz"
         android:layout_width="match_parent"
@@ -667,9 +848,10 @@
                 android:gravity="center_vertical">
 
                 <TextView
+                    android:id="@+id/tvBonusModeTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="👑 최종 보너스 문장 퍼즐!"
+                    android:text="👑 최종 보너스 문장 챌린지!"
                     android:textColor="#7C3AED"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -697,19 +879,19 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🌟"
-                android:textSize="64sp"
-                android:layout_marginTop="14dp"
+                android:textSize="58sp"
+                android:layout_marginTop="12dp"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnSentenceEmojiHint"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:text="🖼️ 그림 힌트 보기"
                 android:textSize="12sp"
                 android:backgroundTint="#F5F3FF"
                 android:textColor="#7C3AED"
-                android:layout_marginTop="14dp" />
+                android:layout_marginTop="12dp" />
 
             <TextView
                 android:id="@+id/tvSentenceKorean"
@@ -717,7 +899,7 @@
                 android:layout_height="wrap_content"
                 android:text="영웅은 정말 용감해요."
                 android:textColor="#1E293B"
-                android:textSize="22sp"
+                android:textSize="20sp"
                 android:textStyle="bold"
                 android:gravity="center"
                 android:layout_marginTop="8dp" />
@@ -726,45 +908,120 @@
                 android:id="@+id/btnSentenceListen"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:text="🔊 문장 소리 힌트 듣기"
+                android:text="🔊 문장 소리 듣기"
                 android:textSize="12sp"
                 android:backgroundTint="#F5F3FF"
                 android:textColor="#7C3AED"
                 android:layout_marginTop="10dp" />
 
-            <TextView
-                android:layout_width="wrap_content"
+            <!-- 보너스 유형 1: 문장 빈칸 채우기 -->
+            <LinearLayout
+                android:id="@+id/layoutSentenceBlankArea"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="조각을 차례대로 터치해 문장을 완성하세요!"
-                android:textColor="#64748B"
-                android:textSize="13sp"
-                android:layout_marginTop="16dp" />
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:layout_marginTop="14dp"
+                android:visibility="gone">
 
-            <!-- 내가 완성 중인 문장 단어 슬롯들 -->
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupSentenceSlots"
-                android:layout_width="wrap_content"
+                <TextView
+                    android:id="@+id/tvSentenceBlankPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="The [ ____ ] is very brave."
+                    android:textColor="#4C1D95"
+                    android:background="#F5F3FF"
+                    android:padding="16dp"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:gravity="center"
+                    android:layout_marginBottom="14dp" />
+
+                <Button
+                    android:id="@+id/btnBlankChoice1"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="hero"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#EDE9FE"
+                    android:textColor="#4C1D95"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnBlankChoice2"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="dragon"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#EDE9FE"
+                    android:textColor="#4C1D95"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnBlankChoice3"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="castle"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#EDE9FE"
+                    android:textColor="#4C1D95"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btnBlankChoice4"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="sword"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#EDE9FE"
+                    android:textColor="#4C1D95" />
+            </LinearLayout>
+
+            <!-- 보너스 유형 2: 문장 어순 퍼즐 -->
+            <LinearLayout
+                android:id="@+id/layoutSentenceOrderArea"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="12dp" />
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:visibility="visible">
 
-            <!-- 섞여 있는 단어 덩어리 조각들 -->
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupSentencePieces"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="16dp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="영어 뜻을 생각하며 차례대로 터치해 문장을 완성하세요!"
+                    android:textColor="#64748B"
+                    android:textSize="13sp"
+                    android:layout_marginTop="14dp" />
 
-            <Button
-                android:id="@+id/btnResetSentencePuzzle"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:text="🔄 문장 다시 맞추기"
-                android:textSize="12sp"
-                android:backgroundTint="#C4B5FD"
-                android:textColor="#1E1B4B"
-                android:layout_marginTop="14dp" />
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupSentenceSlots"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="12dp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupSentencePieces"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="14dp" />
+
+                <Button
+                    android:id="@+id/btnResetSentencePuzzle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:text="🔄 문장 다시 맞추기"
+                    android:textSize="12sp"
+                    android:backgroundTint="#C4B5FD"
+                    android:textColor="#1E1B4B"
+                    android:layout_marginTop="14dp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvSentenceFeedback"

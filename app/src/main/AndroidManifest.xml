@@ -20,7 +20,7 @@
 
     <application
         android:name=".WordRewardApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="단어먹고 게임타임"
@@ -29,7 +29,9 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -39,9 +41,10 @@
         <!-- 차단 락 화면 액티비티 (홈 버튼 누르면 홈으로 나감, 뒤로가기 방지) -->
         <activity
             android:name=".ui.LockOverlayActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.WordReward" />
 
         <!-- 실시간 앱 감시 및 카운트다운 서비스 -->

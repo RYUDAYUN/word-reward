@@ -43,12 +43,14 @@ data class StudyFaithfulnessSummary(
     val pronunciationAttempts: Int,
     val sentencePuzzlesCompleted: Int,
     val totalRewardMinutesEarned: Int,
-    val dailyStudyCounts: Map<String, Int>, // 날짜별 세션 수
+    val dailyStudyCounts: Map<String, Int>, // 날짜별 학습 세션 시작 수
     // ⏱️ 풀이 시간 및 터치 행동 지표
-    val avgQuizSolveTimeSec: Double = 0.0,      // 퀴즈 1문제당 평균 풀이 시간(초)
-    val avgSentenceSolveTimeSec: Double = 0.0,  // 예문 퍼즐 1문제당 평균 풀이 시간(초)
-    val rapidSpamTapCount: Int = 0,             // 무지성 마구잡이 연타(찍기) 발생 횟수
-    val attitudeDiagnosis: String = "정상"       // 학습 태도 진단 요약
+    val avgQuizSolveTimeSec: Double = 0.0,       // 퀴즈 1문제당 평균 풀이 시간(초)
+    val avgSentenceSolveTimeSec: Double = 0.0,   // 예문 퍼즐 1문제당 평균 풀이 시간(초)
+    val rapidSpamTapCount: Int = 0,              // 무지성 마구잡이 연타(찍기) 발생 횟수
+    val attitudeDiagnosis: String = "정상",        // 학습 태도 진단 요약
+    val bonusSentencesCompleted: Int = 0,        // 최종 보너스 문장 퀴즈 완료 횟수
+    val dailyCompletedCounts: Map<String, Int> = emptyMap() // 날짜별 세션 완료 수
 )
 
 /**

@@ -211,6 +211,15 @@ object AppLogger {
     }
 
     /**
+     * 비동기 로그 큐가 모두 처리될 때까지 대기 (단위 테스트 안정성 확보용)
+     */
+    fun flushPendingTasks() {
+        try {
+            executor.submit {}.get()
+        } catch (_: Exception) {}
+    }
+
+    /**
      * 공유 및 내보내기용 텍스트 리포트 생성
      */
     fun exportReportAsText(days: Int = getRetentionDays()): String {
@@ -228,19 +237,20 @@ object AppLogger {
         sb.append("• 학습한 단어 수: ${summary.totalWordsStudied}개\n")
         sb.append("• 퀴즈 정답률: ${summary.quizAccuracyPercent}% (정답 ${summary.quizCorrectCount}회 / 오답 ${summary.quizMistakeCount}회)\n")
         sb.append("• 발음 평가 평균 점수: ${summary.avgPronunciationScore}점 (총 ${summary.pronunciationAttempts}회 발화)\n")
-        sb.append("• 보너스 문장 퍼즐 완성: ${summary.sentencePuzzlesCompleted}회\n")
+        sb.append("• 예문 퍼즐 완성: ${summary.sentencePuzzlesCompleted}회 / 보너스 문장 완성: ${summary.bonusSentencesCompleted}회\n")
         sb.append("• ⏱️ 문제별 평균 풀이 시간:\n")
         sb.append("   - 퀴즈 단어 맞추기: 평균 ${summary.avgQuizSolveTimeSec}초\n")
         sb.append("   - 예문 퍼즐 맞추기: 평균 ${summary.avgSentenceSolveTimeSec}초\n")
         sb.append("• 👆 학습 태도 진단: ${summary.attitudeDiagnosis}\n")
         sb.append("   - 마구잡이 연타(찍기) 감지: 총 ${summary.rapidSpamTapCount}회\n")
         sb.append("• 획득한 게임 시간: 총 ${summary.totalRewardMinutesEarned}분\n")
-        sb.append("• 일자별 공부 횟수:\n")
+        sb.append("• 일자별 공부 기록:\n")
         if (summary.dailyStudyCounts.isEmpty()) {
             sb.append("   (최근 학습 기록 없음)\n")
         } else {
-            summary.dailyStudyCounts.entries.sortedByDescending { it.key }.forEach { (date, count) ->
-                sb.append("   - $date : ${count}회 완료\n")
+            summary.dailyStudyCounts.entries.sortedByDescending { it.key }.forEach { (date, started) ->
+                val completed = summary.dailyCompletedCounts[date] ?: 0
+                sb.append("   - $date : 시작 ${started}회 / 완료 ${completed}회\n")
             }
         }
         sb.append("\n")
