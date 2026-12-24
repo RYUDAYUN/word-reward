@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#F8FAFC">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- 헤더 및 기간 선택 (3일 vs 7일) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="📊 학습 추적 &amp; 진단"
+                android:textColor="#1E1B4B"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <!-- 3일 / 7일 토글 버튼 -->
+            <Button
+                android:id="@+id/btnToggle3Days"
+                style="@style/Widget.MaterialComponents.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="3일(기본)"
+                android:textSize="12sp"
+                android:paddingHorizontal="10dp"
+                android:backgroundTint="#4F46E5"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnToggle7Days"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="7일"
+                android:textSize="12sp"
+                android:paddingHorizontal="10dp" />
+        </LinearLayout>
+
+        <!-- 1. 학습 성실도 카드 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#FFFFFF"
+            android:padding="16dp"
+            android:layout_marginBottom="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="👦 아이 학습 성실도 분석"
+                android:textColor="#312E81"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:id="@+id/tvSummarySessions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 학습 세션: 0회 완료"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryWords"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 학습 단어: 총 0단어"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryQuiz"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 퀴즈 정답률: 0% (정답 0회 / 오답 0회)"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryPron"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 발음 평가 평균 점수: 0점 (0회 시도)"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryRewards"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 획득한 보상 시간: 총 0분"
+                android:textColor="#2563EB"
+                android:textStyle="bold"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummarySolveTime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 문제 풀이 시간: 퀴즈 평균 0초 / 예문 0초"
+                android:textColor="#475569"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryAttitude"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 학습 태도 진단: 정상"
+                android:textColor="#059669"
+                android:textStyle="bold"
+                android:textSize="13sp"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvSummaryDaily"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 최근 일자별 학습 기록: 없음"
+                android:textColor="#64748B"
+                android:textSize="12sp"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
+        <!-- 2. 앱 개선점 및 취약 영역 진단 카드 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#FFFFFF"
+            android:padding="16dp"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🛠️ 앱 개선 및 학습 취약점 진단"
+                android:textColor="#991B1B"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="📍 자주 틀린 단어 (복습 추천):"
+                android:textColor="#475569"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDiagDifficultWords"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="   (오답 기록 없음)"
+                android:textColor="#64748B"
+                android:textSize="12sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🎙️ 발음 인식이 어려웠던 단어:"
+                android:textColor="#475569"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDiagHardPronWords"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="   (발음 실패 단어 없음)"
+                android:textColor="#64748B"
+                android:textSize="12sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🚪 학습 중도 이탈 지점:"
+                android:textColor="#475569"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDiagAbandonments"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="   (중도 이탈 없음 - 끝까지 잘 완료함)"
+                android:textColor="#64748B"
+                android:textSize="12sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/tvDiagErrors"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• 음성 인식/시스템 오류: 0건"
+                android:textColor="#DC2626"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 하단 액션 버튼 그룹 -->
+        <Button
+            android:id="@+id/btnCopyReport"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="📋 전체 보고서 텍스트 복사 (카톡/메모)"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#0D9488"
+            android:textSize="13sp"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:id="@+id/tvRetentionInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="💡 메모리 및 용량 보호를 위해 오래된 로그는 3일 후 자동 삭제됩니다."
+            android:textColor="#94A3B8"
+            android:textSize="11sp"
+            android:gravity="center"
+            android:layout_marginBottom="8dp" />
+
+    </LinearLayout>
+</ScrollView>

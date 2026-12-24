@@ -30,6 +30,7 @@ class RewardPreferencesManager(context: Context) {
         val streak = prefs.getInt("consecutiveDays", 1)
         val lastDate = prefs.getString("lastStudiedDate", todayStr) ?: todayStr
         val totalCount = prefs.getInt("allTimeLearnedCount", 0)
+        val todayExchangeCount = prefs.getInt("todayCoinExchangeCount", 0)
 
         // Parse coupons
         val couponJson = prefs.getString("activeCoupons", "[]") ?: "[]"
@@ -49,7 +50,8 @@ class RewardPreferencesManager(context: Context) {
             lastStudiedDate = lastDate,
             activeCoupons = coupons,
             studiedWordIds = studiedIds,
-            allTimeLearnedCount = totalCount
+            allTimeLearnedCount = totalCount,
+            todayCoinExchangeCount = todayExchangeCount
         )
 
         // Check Midnight Reset! (날짜가 바뀌었을 때 당일 소멸 룰 적용)
@@ -76,6 +78,7 @@ class RewardPreferencesManager(context: Context) {
         editor.putInt("consecutiveDays", state.consecutiveDays)
         editor.putString("lastStudiedDate", state.lastStudiedDate)
         editor.putInt("allTimeLearnedCount", state.allTimeLearnedCount)
+        editor.putInt("todayCoinExchangeCount", state.todayCoinExchangeCount)
         editor.putString("activeCoupons", serializeCoupons(state.activeCoupons))
         editor.putString("studiedWordIds", serializeStudiedIds(state.studiedWordIds))
         editor.apply()
@@ -100,7 +103,8 @@ class RewardPreferencesManager(context: Context) {
             lastStudiedDate = todayStr,
             activeCoupons = prevState.activeCoupons,
             studiedWordIds = mutableListOf(),
-            allTimeLearnedCount = prevState.allTimeLearnedCount
+            allTimeLearnedCount = prevState.allTimeLearnedCount,
+            todayCoinExchangeCount = 0 // 매일 자정 누진 교환 비용 초기화 (100코인부터 재시작)
         )
 
         // Streak 쿠폰 발급
@@ -221,6 +225,38 @@ class RewardPreferencesManager(context: Context) {
         return true
     }
 
+    /**
+     * 코인을 추가 게임 시간(+10분)으로 누진 교환 (100 -> 200 -> 300코인..., 매일 자정 초기화)
+     */
+    fun exchangeCoinsForBonusTime(state: UserRewardState): CoinExchangeResult {
+        val cost = RewardConfig.getNextCoinExchangeCost(state.todayCoinExchangeCount)
+        if (state.totalCoins < cost) {
+            return CoinExchangeResult(
+                success = false,
+                spentCoins = 0,
+                addedMinutes = 0,
+                nextCost = cost,
+                exchangeCountToday = state.todayCoinExchangeCount,
+                message = "코인이 부족해요! (${cost}코인 필요, 현재 ${state.totalCoins}코인)"
+            )
+        }
+
+        state.totalCoins -= cost
+        state.todayEarnedMinutes += RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
+        state.todayCoinExchangeCount += 1
+        saveState(state)
+
+        val nextCost = RewardConfig.getNextCoinExchangeCost(state.todayCoinExchangeCount)
+        return CoinExchangeResult(
+            success = true,
+            spentCoins = cost,
+            addedMinutes = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES,
+            nextCost = nextCost,
+            exchangeCountToday = state.todayCoinExchangeCount,
+            message = "🎉 ${cost}코인으로 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 충전 완료! (다음 교환: ${nextCost}코인)"
+        )
+    }
+
     fun updateCap(state: UserRewardState, newCap: Int) {
         state.todayCapMinutes = newCap
         saveState(state)
@@ -280,5 +316,14 @@ data class RewardResult(
     val isCapReached: Boolean,
     val type: RewardType,
     val amount: Int,
+    val message: String
+)
+
+data class CoinExchangeResult(
+    val success: Boolean,
+    val spentCoins: Int,
+    val addedMinutes: Int,
+    val nextCost: Int,
+    val exchangeCountToday: Int,
     val message: String
 )

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <!-- 기기 관리자 활성화 자체로 홈 화면·설정·스토어에서의 일반 앱 삭제가 차단됩니다 -->
+    </uses-policies>
+</device-admin>

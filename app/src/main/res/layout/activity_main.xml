@@ -47,8 +47,9 @@
                     android:layout_height="wrap_content"
                     android:text="0분 / 40분"
                     android:textColor="#38BDF8"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
+                    android:textSize="19sp"
+                    android:textStyle="bold"
+                    android:maxLines="1" />
             </LinearLayout>
 
             <TextView
@@ -98,62 +99,101 @@
     </LinearLayout>
 
     <!-- ==================== 1. 홈 / 로비 뷰 (단어 10개 세트 시작 버튼) ==================== -->
-    <LinearLayout
+    <ScrollView
         android:id="@+id/viewHome"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical"
-        android:gravity="center"
-        android:padding="24dp"
+        android:fillViewport="true"
         android:visibility="visible">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="📚"
-            android:textSize="72sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="오늘의 단어 챌린지"
-            android:textColor="#1E293B"
-            android:textSize="26sp"
-            android:textStyle="bold"
-            android:layout_marginTop="12dp" />
-
-        <TextView
-            android:id="@+id/tvHomeSubtitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="단어 10개를 재미있게 배우고,\n퍼즐 퀴즈를 맞춰서 게임 시간을 충전해요!"
-            android:textColor="#64748B"
-            android:textSize="15sp"
-            android:gravity="center"
-            android:layout_marginTop="8dp" />
-
-        <Button
-            android:id="@+id/btnStartStudySession"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:text="🚀 단어 10개 배우기 시작!"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:backgroundTint="#4F46E5"
-            android:textColor="#FFFFFF"
-            android:layout_marginTop="32dp" />
-
-        <TextView
-            android:id="@+id/tvQueueStatus"
-            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="⏰ 복습 예정 단어 0개 • 🌱 새로운 단어 10개"
-            android:textColor="#059669"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:layout_marginTop="16dp" />
-    </LinearLayout>
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingHorizontal="24dp"
+            android:paddingVertical="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="📚"
+                android:textSize="56sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="오늘의 단어 챌린지"
+                android:textColor="#1E293B"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:layout_marginTop="8dp" />
+
+            <TextView
+                android:id="@+id/tvHomeSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="단어 10개를 재미있게 배우고,\n퍼즐 퀴즈를 맞춰서 게임 시간을 충전해요!"
+                android:textColor="#64748B"
+                android:textSize="14sp"
+                android:gravity="center"
+                android:layout_marginTop="6dp" />
+
+            <Button
+                android:id="@+id/btnStartStudySession"
+                android:layout_width="match_parent"
+                android:layout_height="60dp"
+                android:text="🚀 단어 10개 배우기 시작!"
+                android:textSize="17sp"
+                android:textStyle="bold"
+                android:backgroundTint="#4F46E5"
+                android:textColor="#FFFFFF"
+                android:layout_marginTop="20dp" />
+
+            <TextView
+                android:id="@+id/tvQueueStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="⏰ 복습 예정 단어 0개 • 🌱 새로운 단어 10개"
+                android:textColor="#059669"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="12dp" />
+
+            <Button
+                android:id="@+id/btnOpenRewardShop"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="🪙 코인 교환소 &amp; 쿠폰함"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="#92400E"
+                android:backgroundTint="#FEF3C7"
+                android:layout_marginTop="12dp" />
+
+            <Button
+                android:id="@+id/btnOpenReport"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:text="📊 학습 성실도 &amp; 앱 진단 보고서"
+                android:textSize="14sp"
+                android:textColor="#4338CA"
+                android:backgroundTint="#EEF2FF"
+                android:layout_marginTop="8dp" />
+
+            <Button
+                android:id="@+id/btnSecuritySettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="46dp"
+                android:text="🛡️ 앱 삭제 방지 설정 (보호자 PIN)"
+                android:textSize="13sp"
+                android:textColor="#991B1B"
+                android:backgroundTint="#FEF2F2"
+                android:layout_marginTop="8dp" />
+        </LinearLayout>
+    </ScrollView>
 
     <!-- ==================== 2. 단어 학습 뷰 (10단어 차례대로 학습) ==================== -->
     <ScrollView
@@ -510,6 +550,17 @@
                 android:layout_height="wrap_content"
                 android:text="🐶"
                 android:textSize="64sp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnQuizEmojiHint"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="🖼️ 그림 힌트 보기"
+                android:textSize="12sp"
+                android:backgroundTint="#FEF3C7"
+                android:textColor="#92400E"
                 android:layout_marginTop="12dp" />
 
             <!-- 한국어 힌트 & 소리 듣기 -->
@@ -647,6 +698,17 @@
                 android:layout_height="wrap_content"
                 android:text="🌟"
                 android:textSize="64sp"
+                android:layout_marginTop="14dp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnSentenceEmojiHint"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="🖼️ 그림 힌트 보기"
+                android:textSize="12sp"
+                android:backgroundTint="#F5F3FF"
+                android:textColor="#7C3AED"
                 android:layout_marginTop="14dp" />
 
             <TextView

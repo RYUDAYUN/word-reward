@@ -2,6 +2,7 @@ package com.reward.wordgame.service
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import com.reward.wordgame.model.LogLevel
 import java.util.*
 
 /**
@@ -19,7 +20,10 @@ class AndroidTTSService(context: Context, onReady: (() -> Unit)? = null) {
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.US
+                val langResult = tts?.setLanguage(Locale.US)
+                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    AppLogger.logSystem(LogLevel.WARN, "TTS_LANG_UNSUPPORTED", "영어 US TTS 언어 팩 미설치 또는 지원 불가")
+                }
                 tts?.setSpeechRate(0.85f) // 12살 학습 성취도 고려한 천천히 또박또박 발음
                 tts?.setPitch(1.05f)
                 isReady = true
@@ -28,6 +32,8 @@ class AndroidTTSService(context: Context, onReady: (() -> Unit)? = null) {
                     pendingSpeech = null
                 }
                 onReady?.invoke()
+            } else {
+                AppLogger.logSystem(LogLevel.ERROR, "TTS_INIT_FAILED", "TTS 초기화 실패 (status code: $status)")
             }
         }
     }

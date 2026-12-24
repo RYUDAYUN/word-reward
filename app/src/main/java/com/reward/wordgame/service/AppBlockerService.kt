@@ -29,17 +29,22 @@ class AppBlockerService : Service() {
     private var ttsService: AndroidTTSService? = null
     private var warned5Min = false
     private var warned1Min = false
+    private var lastLockTriggerMs = 0L
 
     companion object {
         private const val CHANNEL_ID = "word_reward_blocker_channel"
         private const val NOTIF_ID = 2026
 
         fun start(context: Context) {
-            val intent = Intent(context, AppBlockerService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, AppBlockerService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("AppBlockerService", "Failed to start foreground service", e)
             }
         }
     }
@@ -48,6 +53,7 @@ class AppBlockerService : Service() {
         super.onCreate()
         rewardManager = RewardPreferencesManager(this)
         ttsService = AndroidTTSService(this)
+        SecurityGuardManager.enforceDeviceOwnerUninstallBlock(this)
         createNotificationChannel()
         val notif = createNotification("게임 시간 보호 서비스 실행 중")
         startForeground(NOTIF_ID, notif)
@@ -63,12 +69,16 @@ class AppBlockerService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         // 사용자가 최근 앱 목록(태스크 스위처)에서 스와이프하여 앱을 날렸을 때 서비스 재기동
-        val restartServiceIntent = Intent(applicationContext, AppBlockerService::class.java)
-        restartServiceIntent.setPackage(packageName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            applicationContext.startForegroundService(restartServiceIntent)
-        } else {
-            applicationContext.startService(restartServiceIntent)
+        try {
+            val restartServiceIntent = Intent(applicationContext, AppBlockerService::class.java)
+            restartServiceIntent.setPackage(packageName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                applicationContext.startForegroundService(restartServiceIntent)
+            } else {
+                applicationContext.startService(restartServiceIntent)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("AppBlockerService", "Failed to restart service onTaskRemoved", e)
         }
     }
 
@@ -83,7 +93,7 @@ class AppBlockerService : Service() {
 
     private fun checkAndEnforceAppUsage() {
         val currentFgApp = AppWhitelistManager.getForegroundApp(this)
-        val isWhitelisted = AppWhitelistManager.isWhitelisted(currentFgApp)
+        val isWhitelisted = AppWhitelistManager.isWhitelisted(currentFgApp, this)
 
         val state = rewardManager.loadState()
         val remainingMinutes = state.todayEarnedMinutes
@@ -112,7 +122,11 @@ class AppBlockerService : Service() {
                     state.todayEarnedMinutes = (state.todayEarnedMinutes - 1).coerceAtLeast(0)
                     rewardManager.saveState(state)
                     updateNotification("남은 게임 시간: ${state.todayEarnedMinutes}분")
-                    android.util.Log.i("AppBlockerService", "1 minute deducted! Remaining: ${state.todayEarnedMinutes}m")
+                    AppLogger.logBlocker(
+                        "TIME_DEDUCTED",
+                        "비허용 앱($currentFgApp) 사용으로 1분 차감됨 (잔여: ${state.todayEarnedMinutes}분)",
+                        mapOf("package" to currentFgApp, "remainingMinutes" to state.todayEarnedMinutes)
+                    )
 
                     // 1분 차감 완료 직후 사전 경고 체크
                     checkTimeWarnings(state.todayEarnedMinutes)
@@ -164,6 +178,10 @@ class AppBlockerService : Service() {
     }
 
     private fun sendWarningAlert(ttsText: String, toastText: String) {
+        AppLogger.logBlocker(
+            "TIME_WARNING_ALERT",
+            "시간 부족 사전 알림 발송: $toastText"
+        )
         // 1. 친절한 원어민 톤의 한국어 음성 안내 (TTS)
         ttsService?.speakKorean(ttsText)
 
@@ -177,11 +195,24 @@ class AppBlockerService : Service() {
     }
 
     private fun triggerLockScreen(blockedApp: String) {
-        val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("BLOCKED_PACKAGE", blockedApp)
+        val now = System.currentTimeMillis()
+        if (now - lastLockTriggerMs < 1500L) return
+        lastLockTriggerMs = now
+
+        AppLogger.logBlocker(
+            "TRIGGER_LOCK_SCREEN",
+            "잔여 시간 0분으로 앱($blockedApp) 차단 락 화면 호출",
+            mapOf("blockedPackage" to blockedApp)
+        )
+        try {
+            val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("BLOCKED_PACKAGE", blockedApp)
+            }
+            startActivity(lockIntent)
+        } catch (e: Exception) {
+            android.util.Log.e("AppBlockerService", "Failed to launch LockOverlayActivity", e)
         }
-        startActivity(lockIntent)
     }
 
     private fun createNotificationChannel() {
@@ -218,6 +249,7 @@ class AppBlockerService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
         ttsService?.shutdown()
         ttsService = null
     }

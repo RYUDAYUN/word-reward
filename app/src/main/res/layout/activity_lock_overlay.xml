@@ -15,6 +15,7 @@
         android:layout_marginBottom="16dp" />
 
     <TextView
+        android:id="@+id/tvLockTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="게임 시간이 모두 끝났어요!"
@@ -44,7 +45,19 @@
         android:textColor="#FFFFFF"
         android:textSize="16sp"
         android:textStyle="bold"
-        android:layout_marginBottom="14dp" />
+        android:layout_marginBottom="12dp" />
+
+    <!-- 전화 / 긴급전화 걸기 버튼 (항상 통화 가능 보장) -->
+    <Button
+        android:id="@+id/btnEmergencyCall"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:text="📞 전화 / 긴급전화 걸기"
+        android:backgroundTint="#059669"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="12dp" />
 
     <!-- 홈 화면으로 나가기 버튼 -->
     <Button

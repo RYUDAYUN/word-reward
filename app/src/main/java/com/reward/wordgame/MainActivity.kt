@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.Gravity
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -18,12 +19,28 @@ import com.google.android.material.chip.Chip
 import com.reward.wordgame.data.WordDatabaseHelper
 import com.reward.wordgame.data.WordRepository
 import com.reward.wordgame.databinding.ActivityMainBinding
+import com.reward.wordgame.model.LogLevel
+import com.reward.wordgame.model.RewardConfig
 import com.reward.wordgame.model.UserRewardState
 import com.reward.wordgame.model.WordItem
 import com.reward.wordgame.service.AndroidTTSService
+import com.reward.wordgame.service.AppLogger
+import com.reward.wordgame.service.ParentPinManager
 import com.reward.wordgame.service.PronunciationEvaluator
 import com.reward.wordgame.service.RewardPreferencesManager
 import com.reward.wordgame.service.RewardType
+import com.reward.wordgame.service.SecurityGuardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.provider.Settings
+import android.text.InputType
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import java.util.*
 
 class MainActivity : AppCompatActivity() {
@@ -48,11 +65,21 @@ class MainActivity : AppCompatActivity() {
     // 📖 단어별 2단계 예문 퍼즐 관리
     private var studySentenceTokens: List<String> = emptyList()
     private var studySentenceSelectedTokens: MutableList<String> = mutableListOf()
+    private var sentenceQuestionStartTime = 0L
+    private var sentenceLastTapTime = 0L
+    private var sentenceRapidSpamTaps = 0
+    private var sentenceWrongTapsCount = 0
 
     // 👑 보너스 문장 퍼즐 관리
     private var sentenceBonusWord: WordItem? = null
     private var sentenceTokens: List<String> = emptyList()
     private var sentenceSelectedTokens: MutableList<String> = mutableListOf()
+
+    // ⏱️ 퀴즈 풀이 시간 및 무지성 연타(찍기) 추적 변수
+    private var quizQuestionStartTime = 0L
+    private var quizLastTapTime = 0L
+    private var quizRapidSpamTaps = 0
+    private var quizWrongTapsCount = 0
 
     // 🔊 단어 카드 진입 시 음성 자동 재생용 러너블
     private var pendingAutoPlayRunnable: Runnable? = null
@@ -84,46 +111,101 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 앱으로 다시 돌아왔을 때 사용되어 차감된 시간 최신화
+        // 앱으로 다시 돌아왔을 때 사용되어 차감된 시간 및 보안 보호 상태 최신화
         rewardState = rewardManager.loadState()
         updateHeaderUI()
+        updateSecurityButtonState()
+    }
+
+    private fun updateSecurityButtonState() {
+        val bypassActive = SecurityGuardManager.isParentBypassActive(this)
+        val adminActive = SecurityGuardManager.isDeviceAdminActive(this)
+        val accessibilityActive = SecurityGuardManager.isAccessibilityGuardEnabled(this)
+
+        when {
+            bypassActive -> {
+                val remSec = SecurityGuardManager.getParentBypassRemainingSeconds(this)
+                binding.btnSecuritySettings.text = "🔓 보호자 설정 모드 (${remSec}초 남음 · 터치하여 잠금)"
+                binding.btnSecuritySettings.setTextColor(Color.parseColor("#92400E"))
+                binding.btnSecuritySettings.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FEF3C7"))
+            }
+            adminActive && accessibilityActive -> {
+                binding.btnSecuritySettings.text = "🛡️ 앱 삭제 방지 작동 중 (보호자 설정)"
+                binding.btnSecuritySettings.setTextColor(Color.parseColor("#065F46"))
+                binding.btnSecuritySettings.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#ECFDF5"))
+            }
+            else -> {
+                binding.btnSecuritySettings.text = "⚠️ 앱 삭제 방지 미완료 — 설정하기 (보호자 PIN)"
+                binding.btnSecuritySettings.setTextColor(Color.parseColor("#991B1B"))
+                binding.btnSecuritySettings.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FEF2F2"))
+            }
+        }
     }
 
     private fun setupListeners() {
         // [홈 화면] 단어 10개 세트 시작
         binding.btnStartStudySession.setOnClickListener {
+            AppLogger.logUx("BTN_START_STUDY_CLICK", "홈 화면에서 '단어 10개 배우기 시작' 클릭")
             startStudySession()
+        }
+
+        // [홈 화면] 학습 성실도 및 진단 보고서 열기
+        binding.btnOpenRewardShop.setOnClickListener {
+            AppLogger.logUx("BTN_OPEN_REWARD_SHOP_CLICK", "홈 화면에서 '코인 교환소 & 쿠폰함' 클릭")
+            showRewardShopDialog()
+        }
+
+        binding.btnOpenReport.setOnClickListener {
+            AppLogger.logUx("BTN_OPEN_REPORT_CLICK", "홈 화면에서 '학습 성실도 & 앱 진단 보고서' 클릭")
+            showStudyReportDialog()
+        }
+
+        // [홈 화면] 앱 삭제 방지 & 보호자 보안 설정 열기 (PIN 인증 필수)
+        binding.btnSecuritySettings.setOnClickListener {
+            AppLogger.logUx("BTN_SECURITY_SETTINGS_CLICK", "홈 화면에서 '앱 삭제 방지 설정' 클릭")
+            if (SecurityGuardManager.isParentBypassActive(this)) {
+                // 이미 보호자 설정 모드 활성 중이면 바로 보안 대시보드 열기
+                showSecurityGuardDialog()
+            } else {
+                promptParentPinForSecuritySettings()
+            }
         }
 
         // [단어 학습 1단계] 발음 듣기 & 설명
         binding.btnTtsEn.setOnClickListener {
             val word = getCurrentStudyWord()
+            AppLogger.logStudy("TTS_WORD_PLAY", "단어 영어 원어민 발음 청취: ${word.word}", mapOf("word" to word.word))
             ttsService.speakEnglish(word.word)
         }
 
         binding.btnTtsKo.setOnClickListener {
             val word = getCurrentStudyWord()
+            AppLogger.logStudy("TTS_MEANING_PLAY", "단어 한글 뜻 청취: ${word.meaning}", mapOf("word" to word.word, "meaning" to word.meaning))
             ttsService.speakKorean("${word.pronunciation}, 뜻은 ${word.meaning}")
         }
 
         // [단어 학습 1단계] STT 마이크 발음하기
         binding.btnRecordMic.setOnClickListener {
+            AppLogger.logStudy("MIC_BUTTON_CLICK", "STT 마이크 발음하기 버튼 클릭", mapOf("targetWord" to getCurrentStudyWord().word))
             checkPermissionAndStartListening()
         }
 
         // [단어 학습 1단계 -> 2단계 전환] 예문 퍼즐 풀러 가기 버튼
         binding.btnGoToSentenceStep.setOnClickListener {
+            AppLogger.logUx("NAVIGATE_TO_SENTENCE_STEP", "단어 카드에서 예문 퍼즐 단계로 이동", mapOf("word" to getCurrentStudyWord().word))
             showStudySentenceStep()
         }
 
         // [단어 학습 2단계] 예문 소리 듣기
         binding.btnStudySentenceListen.setOnClickListener {
             val word = getCurrentStudyWord()
+            AppLogger.logStudy("TTS_SENTENCE_PLAY", "예문 전체 원어민 발음 청취", mapOf("exampleEn" to word.exampleEn))
             ttsService.speakEnglish(word.exampleEn)
         }
 
         // [단어 학습 2단계] 예문 다시 풀기
         binding.btnResetStudySentence.setOnClickListener {
+            AppLogger.logUx("RESET_SENTENCE_PUZZLE", "예문 퍼즐 초기화(다시 풀기)", mapOf("word" to getCurrentStudyWord().word))
             setupStudySentencePuzzle(getCurrentStudyWord())
         }
 
@@ -177,6 +259,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // 상단 코인 배지 클릭: 코인 교환소 & 쿠폰함
+        binding.tvCoins.setOnClickListener {
+            AppLogger.logUx("HEADER_COINS_CLICK", "상단 코인 배지 클릭 -> 코인 교환소 열기")
+            showRewardShopDialog()
+        }
+
         // 상단 헤더 클릭: 보상 룰 다이얼로그
         binding.headerCard.setOnClickListener {
             showRewardInfoDialog()
@@ -215,6 +303,13 @@ class MainActivity : AppCompatActivity() {
         sessionWords = fullQueue.take(SESSION_WORD_COUNT)
         studyIndex = 0
 
+        val wordNames = sessionWords.map { it.word }
+        AppLogger.logStudy(
+            "SESSION_START",
+            "단어 10개 학습 세션 시작 (${sessionWords.size}단어)",
+            mapOf("wordCount" to sessionWords.size, "words" to wordNames)
+        )
+
         binding.viewHome.visibility = View.GONE
         binding.viewStudy.visibility = View.VISIBLE
         binding.viewQuiz.visibility = View.GONE
@@ -227,6 +322,12 @@ class MainActivity : AppCompatActivity() {
     private fun startQuizSession() {
         quizIndex = 0
         quizScore = 0
+
+        AppLogger.logStudy(
+            "QUIZ_SESSION_START",
+            "10단어 퍼즐 퀴즈 단계 시작",
+            mapOf("wordCount" to sessionWords.size)
+        )
 
         binding.viewHome.visibility = View.GONE
         binding.viewStudy.visibility = View.GONE
@@ -321,6 +422,12 @@ class MainActivity : AppCompatActivity() {
         binding.tvEnglishWord.text = word.word
         binding.tvMeaning.text = word.meaning
 
+        AppLogger.logStudy(
+            "WORD_STUDY_VIEW",
+            "단어 카드 열람 [${studyIndex + 1}/${sessionWords.size}]: ${word.word} (${word.meaning})",
+            mapOf("wordId" to word.id, "word" to word.word, "studyCount" to studyCount, "isReviewMode" to isReviewModeFromQuiz)
+        )
+
         // ⭐ [Fading] 5회독 이상 단어는 한글 발음 블라인드 처리 (터치하면 안전하게 힌트 열림)
         if (studyCount >= 5) {
             binding.tvPronunciation.text = "소리 힌트: [ 🙈 터치해서 확인하기 ]"
@@ -362,6 +469,12 @@ class MainActivity : AppCompatActivity() {
         binding.tvStudySentenceKo.text = word.exampleKo
         binding.tvStudySentenceFeedback.text = ""
         binding.btnNextWordAfterSentence.visibility = View.GONE
+
+        // ⏱️ 예문 퍼즐 풀이 시간 및 터치 추적 초기화
+        sentenceQuestionStartTime = System.currentTimeMillis()
+        sentenceLastTapTime = 0L
+        sentenceRapidSpamTaps = 0
+        sentenceWrongTapsCount = 0
 
         studySentenceSelectedTokens.clear()
         binding.chipGroupStudySentenceSlots.removeAllViews()
@@ -405,6 +518,10 @@ class MainActivity : AppCompatActivity() {
         val nextPos = studySentenceSelectedTokens.size
         if (nextPos >= studySentenceTokens.size) return
 
+        val now = System.currentTimeMillis()
+        val interval = if (sentenceLastTapTime > 0) now - sentenceLastTapTime else 9999L
+        sentenceLastTapTime = now
+
         val expectedToken = studySentenceTokens[nextPos]
         if (token == expectedToken) {
             studySentenceSelectedTokens.add(token)
@@ -421,6 +538,18 @@ class MainActivity : AppCompatActivity() {
 
             if (studySentenceSelectedTokens.size == studySentenceTokens.size) {
                 // 예문 완성!
+                val durationSec = String.format(Locale.US, "%.1f", (now - sentenceQuestionStartTime) / 1000.0).toDouble()
+                AppLogger.logStudy(
+                    "SENTENCE_COMPLETED",
+                    "단어 예문 퍼즐 완성: ${word.exampleEn} (${durationSec}초 소요, 오답 ${sentenceWrongTapsCount}회, 연타 ${sentenceRapidSpamTaps}회)",
+                    mapOf(
+                        "word" to word.word,
+                        "sentence" to word.exampleEn,
+                        "durationSec" to durationSec,
+                        "wrongTaps" to sentenceWrongTapsCount,
+                        "rapidSpamTaps" to sentenceRapidSpamTaps
+                    )
+                )
                 binding.tvStudySentenceFeedback.text = "🎉 참 잘했어요! 문장이 완성되었어요!"
                 binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
                 ttsService.speakEnglish(word.exampleEn)
@@ -434,6 +563,22 @@ class MainActivity : AppCompatActivity() {
                 binding.btnNextWordAfterSentence.visibility = View.VISIBLE
             }
         } else {
+            sentenceWrongTapsCount++
+            if (interval < 450) {
+                sentenceRapidSpamTaps++
+            }
+
+            AppLogger.logStudy(
+                "SENTENCE_TOKEN_MISTAKE",
+                "예문 퍼즐 오답 클릭: '$token' (간격 ${interval}ms, 연타의심: $sentenceRapidSpamTaps)",
+                mapOf(
+                    "word" to word.word,
+                    "selectedToken" to token,
+                    "expectedToken" to expectedToken,
+                    "intervalMs" to interval,
+                    "rapidSpamTaps" to sentenceRapidSpamTaps
+                )
+            )
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
             binding.tvStudySentenceFeedback.text = "앗! 이번 순서에 들어갈 단어가 아니에요. 다시 확인해보세요! 💡"
             binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
@@ -463,6 +608,17 @@ class MainActivity : AppCompatActivity() {
         binding.tvQuizScore.text = "⭐ 획득 점수: ${quizScore}점"
 
         binding.tvQuizEmoji.text = word.emoji
+        binding.tvQuizEmoji.visibility = View.GONE
+        binding.btnQuizEmojiHint.visibility = View.VISIBLE
+        binding.btnQuizEmojiHint.setOnClickListener {
+            binding.tvQuizEmoji.visibility = View.VISIBLE
+            binding.btnQuizEmojiHint.visibility = View.GONE
+            AppLogger.logStudy(
+                "QUIZ_EMOJI_HINT_USED",
+                "퀴즈 그림 힌트 열람: '${word.word}' (${word.emoji})",
+                mapOf("wordId" to word.id, "word" to word.word)
+            )
+        }
         binding.tvQuizMeaning.text = word.meaning
 
         val progress = wordDbHelper.getWordProgress(word.id)
@@ -488,6 +644,12 @@ class MainActivity : AppCompatActivity() {
     private fun setupQuizPuzzle(word: WordItem) {
         val targetLetters = word.word.lowercase().replace(" ", "").toList()
         quizCurrentSpelled = StringBuilder()
+
+        // ⏱️ 퀴즈 문제 풀이 시간 및 터치 행동 추적 초기화
+        quizQuestionStartTime = System.currentTimeMillis()
+        quizLastTapTime = 0L
+        quizRapidSpamTaps = 0
+        quizWrongTapsCount = 0
 
         binding.chipGroupAnswerSlots.removeAllViews()
         binding.chipGroupScrambledPieces.removeAllViews()
@@ -528,6 +690,10 @@ class MainActivity : AppCompatActivity() {
         val nextPos = quizCurrentSpelled.length
         if (nextPos >= cleanTarget.length) return
 
+        val now = System.currentTimeMillis()
+        val interval = if (quizLastTapTime > 0) now - quizLastTapTime else 9999L
+        quizLastTapTime = now
+
         val expectedChar = cleanTarget[nextPos]
         if (char.lowercaseChar() == expectedChar) {
             // 정답 글자 매칭!
@@ -549,7 +715,24 @@ class MainActivity : AppCompatActivity() {
         } else {
             // 오답 피드백
             quizMistakeCount++
+            quizWrongTapsCount++
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+
+            // ⚠️ 450ms 이내 빠른 연타(화면을 마구잡이로 누르는 행위) 감지
+            if (interval < 450) {
+                quizRapidSpamTaps++
+                AppLogger.logStudy(
+                    "QUIZ_SPAM_TAP_DETECTED",
+                    "퀴즈 마구잡이 연타 감지 (${interval}ms 간격 무작위 탭, 연타누적: ${quizRapidSpamTaps}회)",
+                    mapOf("word" to word.word, "intervalMs" to interval, "rapidSpamTaps" to quizRapidSpamTaps)
+                )
+            }
+
+            AppLogger.logStudy(
+                "QUIZ_MISTAKE",
+                "퀴즈 철자 오답: 단어 '${word.word}', 입력 '$char' (간격 ${interval}ms, 오답누적: ${quizMistakeCount}회)",
+                mapOf("word" to word.word, "wrongChar" to char.toString(), "mistakeCount" to quizMistakeCount, "intervalMs" to interval)
+            )
 
             if (quizMistakeCount >= 2) {
                 // ⭐ 2번 이상 틀리면 단어 학습으로 강제 복귀!
@@ -563,6 +746,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleQuizTwoMistakesPenalty(word: WordItem) {
+        AppLogger.logStudy(
+            "QUIZ_TWO_MISTAKES_PENALTY",
+            "퀴즈 2회 오답으로 단어 재학습 패널티 발동: '${word.word}'",
+            mapOf("word" to word.word, "meaning" to word.meaning)
+        )
         ttsService.speakKorean("두 번 틀렸어요. 단어와 예문을 다시 공부하고 올게요!")
 
         AlertDialog.Builder(this)
@@ -590,12 +778,33 @@ class MainActivity : AppCompatActivity() {
         binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
         ttsService.speakEnglish(word.word)
 
+        val durationSec = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - quizQuestionStartTime) / 1000.0).toDouble()
+
+        AppLogger.logStudy(
+            "QUIZ_CORRECT",
+            "퀴즈 단어 맞춤: ${word.word.uppercase()} (+10점, ${durationSec}초 소요, 오답 ${quizWrongTapsCount}회, 연타 ${quizRapidSpamTaps}회)",
+            mapOf(
+                "word" to word.word,
+                "currentScore" to quizScore,
+                "durationSec" to durationSec,
+                "wrongTaps" to quizWrongTapsCount,
+                "rapidSpamTaps" to quizRapidSpamTaps,
+                "isThoughtful" to (quizRapidSpamTaps == 0 && quizWrongTapsCount <= 1)
+            )
+        )
+
         // DB에 간격 복습 주기 정답 기록
         wordDbHelper.recordWordStudy(word.id, isCorrect = true)
 
         // 단어 성공 시 보상(게임 시간) 적립
         val rewardResult = rewardManager.addWordReward(rewardState, word.id)
         updateHeaderUI()
+
+        AppLogger.logStudy(
+            "REWARD_EARNED",
+            "단어 보상 지급: ${rewardResult.message}",
+            mapOf("earnedMinutes" to rewardResult.amount, "totalMinutes" to rewardState.todayEarnedMinutes, "word" to word.word)
+        )
 
         AlertDialog.Builder(this)
             .setTitle("⭐ 퀴즈 정답! (+10점)")
@@ -645,6 +854,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupSentencePuzzle(word: WordItem) {
         binding.tvSentenceEmoji.text = word.emoji
+        binding.tvSentenceEmoji.visibility = View.GONE
+        binding.btnSentenceEmojiHint.visibility = View.VISIBLE
+        binding.btnSentenceEmojiHint.setOnClickListener {
+            binding.tvSentenceEmoji.visibility = View.VISIBLE
+            binding.btnSentenceEmojiHint.visibility = View.GONE
+            AppLogger.logStudy(
+                "SENTENCE_EMOJI_HINT_USED",
+                "보너스 문장 퀴즈 그림 힌트 열람: '${word.word}' (${word.emoji})",
+                mapOf("wordId" to word.id, "word" to word.word)
+            )
+        }
         binding.tvSentenceKorean.text = word.exampleKo
         binding.tvSentenceFeedback.text = ""
         binding.tvSentenceQuizScore.text = "⭐ +30점 보너스"
@@ -745,6 +965,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             // 오답 피드백
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+            AppLogger.logStudy(
+                "BONUS_SENTENCE_MISTAKE",
+                "보너스 문장 퍼즐 오답 클릭: '$token' (예상: '$expectedToken')",
+                mapOf("selectedToken" to token, "expectedToken" to expectedToken)
+            )
             binding.tvSentenceFeedback.text = "앗! 이번 순서에 들어갈 단어가 아니에요. 다시 생각해보세요! 💡"
             binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
             ttsService.speakKorean("틀려도 괜찮아요. 앞뒤 순서를 다시 맞춰보세요.")
@@ -761,9 +986,21 @@ class MainActivity : AppCompatActivity() {
             ttsService.speakEnglish(it.exampleEn)
         }
 
+        AppLogger.logStudy(
+            "BONUS_SENTENCE_COMPLETED",
+            "보너스 문장 퍼즐 완성 (+${bonus}점)",
+            mapOf("word" to (sentenceBonusWord?.word ?: ""), "sentence" to (sentenceBonusWord?.exampleEn ?: ""))
+        )
+
         // 보너스 시간/코인 추가 적립
         val rewardResult = rewardManager.addSentenceBonusReward(rewardState)
         updateHeaderUI()
+
+        AppLogger.logStudy(
+            "REWARD_EARNED",
+            "보너스 문장 보상 지급: ${rewardResult.message}",
+            mapOf("earnedMinutes" to rewardResult.amount, "totalMinutes" to rewardState.todayEarnedMinutes)
+        )
 
         AlertDialog.Builder(this)
             .setTitle("👑 문장 마스터 보너스 성공!")
@@ -776,6 +1013,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onQuizSessionFinished() {
+        AppLogger.logStudy(
+            "SESSION_COMPLETE",
+            "오늘의 10단어 세션 전 과정 완료 (총점: ${quizScore}점)",
+            mapOf("finalScore" to quizScore, "earnedMinutes" to rewardState.todayEarnedMinutes, "streak" to rewardState.consecutiveDays)
+        )
+
         AlertDialog.Builder(this)
             .setTitle("🏆 10단어 챌린지 완전 정복!")
             .setMessage("총 획득 점수: ${quizScore}점!\n오늘 게임 시간도 넉넉하게 충전되었어요!\n참 잘했어요 👍")
@@ -797,6 +1040,13 @@ class MainActivity : AppCompatActivity() {
 
         binding.capProgressBar.max = rewardState.todayCapMinutes
         binding.capProgressBar.progress = rewardState.todayEarnedMinutes
+
+        val unusedCoupons = rewardState.activeCoupons.count { !it.isUsed }
+        binding.btnOpenRewardShop.text = if (unusedCoupons > 0) {
+            "🪙 코인 교환소 & 쿠폰함 (🎟️ ${unusedCoupons}장)"
+        } else {
+            "🪙 코인 교환소 & 쿠폰함 (${rewardState.totalCoins}코인)"
+        }
     }
 
     private fun setupSpeechRecognizer() {
@@ -815,7 +1065,14 @@ class MainActivity : AppCompatActivity() {
                     }
                     override fun onError(error: Int) {
                         binding.btnRecordMic.text = "🎤 마이크 누르고 따라 말하기"
-                        evaluateSpoken(getCurrentStudyWord().word)
+                        val word = getCurrentStudyWord().word
+                        AppLogger.logSystem(
+                            LogLevel.WARN,
+                            "STT_ERROR",
+                            "STT 음성 인식 에러 (에러 코드: $error)",
+                            mapOf("word" to word, "errorCode" to error)
+                        )
+                        evaluateSpoken(word)
                     }
                     override fun onResults(results: Bundle?) {
                         binding.btnRecordMic.text = "🎤 마이크 누르고 따라 말하기"
@@ -859,6 +1116,18 @@ class MainActivity : AppCompatActivity() {
 
         binding.tvFeedback.text = "${eval.feedbackEmoji} [${eval.score}점] ${eval.feedback}"
 
+        AppLogger.logStudy(
+            "PRONUNCIATION_EVAL",
+            "발음 평가: [${eval.score}점] '$spoken' (목표: '$target') - ${if (eval.isSuccess) "성공" else "재도전"}",
+            mapOf(
+                "word" to target,
+                "spoken" to spoken,
+                "score" to eval.score,
+                "isSuccess" to eval.isSuccess,
+                "feedback" to eval.feedback
+            )
+        )
+
         if (eval.isSuccess) {
             binding.tvFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
             ttsService.speakKorean("아주 훌륭해요!")
@@ -868,6 +1137,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRewardInfoDialog() {
+        val nextCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
         AlertDialog.Builder(this)
             .setTitle("🛡️ 보상 방어 기제 및 룰")
             .setMessage(
@@ -875,10 +1145,497 @@ class MainActivity : AppCompatActivity() {
                 "• 적립 기준: 평일 단어 1개당 +2분, 주말 단어 1개당 +5분 적립!\n\n" +
                 "• 1일 최대 상한(Cap): 평일 최대 90분, 주말 180분 (현재 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분)\n\n" +
                 "• 상한 초과분: 시간 대신 코인(+10개)으로 전환됩니다.\n\n" +
+                "• 코인 교환(누진제): 추가 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 교환 시 1회 100코인 → 2회 200코인 → 3회 300코인씩 증가합니다. (현재 다음 교환: ${nextCost}코인, 매일 자정 초기화)\n\n" +
                 "• 연속 학습(Streak): 3일 연속 달성 시 10분 쿠폰, 7일 연속 달성 시 20분 쿠폰 지급!"
             )
+            .setNeutralButton("🪙 코인 교환소 열기") { _, _ ->
+                showRewardShopDialog()
+            }
             .setPositiveButton("확인", null)
             .show()
+    }
+
+    /**
+     * 🪙 코인 교환소 & 보유 쿠폰함 다이얼로그
+     * - 누진제 코인 교환: 1회 100코인 -> 2회 200코인 -> 3회 300코인... (+10분, 매일 자정 초기화)
+     * - 연속 학습 보너스 쿠폰 사용
+     */
+    private fun showRewardShopDialog() {
+        rewardState = rewardManager.loadState()
+        updateHeaderUI()
+
+        val dialogView = layoutInflater.inflate(R.layout.dialog_reward_shop, null)
+        val tvShopCoins = dialogView.findViewById<TextView>(R.id.tvShopCoins)
+        val tvShopGameTime = dialogView.findViewById<TextView>(R.id.tvShopGameTime)
+        val tvExchangeStepInfo = dialogView.findViewById<TextView>(R.id.tvExchangeStepInfo)
+        val btnExchangeBonusTime = dialogView.findViewById<Button>(R.id.btnExchangeBonusTime)
+        val tvExchangeHint = dialogView.findViewById<TextView>(R.id.tvExchangeHint)
+        val tvCouponSectionTitle = dialogView.findViewById<TextView>(R.id.tvCouponSectionTitle)
+        val couponListContainer = dialogView.findViewById<LinearLayout>(R.id.couponListContainer)
+        val tvEmptyCoupons = dialogView.findViewById<TextView>(R.id.tvEmptyCoupons)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton("닫기", null)
+            .create()
+
+        fun refreshShopUI() {
+            rewardState = rewardManager.loadState()
+            updateHeaderUI()
+
+            tvShopCoins.text = "🪙 ${rewardState.totalCoins}코인"
+            tvShopGameTime.text = "🎮 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분"
+
+            val nextOrder = rewardState.todayCoinExchangeCount + 1
+            val currentCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+            val bonusMin = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
+
+            tvExchangeStepInfo.text = "오늘 ${nextOrder}번째 교환: ${currentCost}코인 → 게임 시간 +${bonusMin}분"
+            btnExchangeBonusTime.text = "🪙 ${currentCost}코인 → +${bonusMin}분 교환"
+
+            val canAfford = rewardState.totalCoins >= currentCost
+            btnExchangeBonusTime.isEnabled = canAfford
+            btnExchangeBonusTime.backgroundTintList = ColorStateList.valueOf(
+                Color.parseColor(if (canAfford) "#D97706" else "#CBD5E1")
+            )
+
+            if (canAfford) {
+                tvExchangeHint.visibility = View.GONE
+            } else {
+                val shortage = currentCost - rewardState.totalCoins
+                tvExchangeHint.text = "코인이 ${shortage}개 더 필요해요! (하루 상한 달성 후 단어 공부로 적립)"
+                tvExchangeHint.visibility = View.VISIBLE
+            }
+
+            // 쿠폰 목록 갱신
+            val unusedCoupons = rewardState.activeCoupons.filter { !it.isUsed }
+            tvCouponSectionTitle.text = "🎟️ 보유 쿠폰함 (${unusedCoupons.size}장)"
+            couponListContainer.removeAllViews()
+
+            if (unusedCoupons.isEmpty()) {
+                tvEmptyCoupons.visibility = View.VISIBLE
+                couponListContainer.visibility = View.GONE
+            } else {
+                tvEmptyCoupons.visibility = View.GONE
+                couponListContainer.visibility = View.VISIBLE
+
+                val density = resources.displayMetrics.density
+                for (coupon in unusedCoupons) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundColor(Color.parseColor("#ECFDF5"))
+                        val padH = (12 * density).toInt()
+                        val padV = (10 * density).toInt()
+                        setPadding(padH, padV, padH, padV)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = (8 * density).toInt()
+                        }
+                    }
+
+                    val infoCol = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f
+                        )
+                    }
+
+                    val tvName = TextView(this).apply {
+                        text = coupon.name
+                        setTextColor(Color.parseColor("#065F46"))
+                        textSize = 13f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    }
+
+                    val tvDate = TextView(this).apply {
+                        text = "발급일: ${coupon.obtainedDate} · 게임 시간 +${coupon.minutes}분"
+                        setTextColor(Color.parseColor("#047857"))
+                        textSize = 11f
+                    }
+
+                    infoCol.addView(tvName)
+                    infoCol.addView(tvDate)
+
+                    val btnUse = Button(this).apply {
+                        text = "사용하기"
+                        textSize = 12f
+                        setTextColor(Color.WHITE)
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                        setOnClickListener {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("🎟️ 보너스 쿠폰 사용")
+                                .setMessage("${coupon.name}\n\n지금 바로 사용해 게임 시간 +${coupon.minutes}분을 충전할까요?")
+                                .setPositiveButton("사용하기") { _, _ ->
+                                    rewardState = rewardManager.loadState()
+                                    if (rewardManager.useCoupon(rewardState, coupon.id)) {
+                                        AppLogger.logStudy(
+                                            "COUPON_USED",
+                                            "보너스 쿠폰 사용: ${coupon.name} (+${coupon.minutes}분)",
+                                            mapOf("couponId" to coupon.id, "minutes" to coupon.minutes)
+                                        )
+                                        ttsService.speakKorean("보너스 쿠폰으로 게임 시간 ${coupon.minutes}분이 충전되었어요!")
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "🎟️ 쿠폰 사용 완료! 게임 시간 +${coupon.minutes}분 충전!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        refreshShopUI()
+                                    }
+                                }
+                                .setNegativeButton("취소", null)
+                                .show()
+                        }
+                    }
+
+                    row.addView(infoCol)
+                    row.addView(btnUse)
+                    couponListContainer.addView(row)
+                }
+            }
+        }
+
+        btnExchangeBonusTime.setOnClickListener {
+            rewardState = rewardManager.loadState()
+            val currentCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+            val followingCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount + 1)
+            val bonusMin = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
+
+            if (rewardState.totalCoins < currentCost) {
+                Toast.makeText(this, "코인이 부족해요! (${currentCost}코인 필요)", Toast.LENGTH_SHORT).show()
+                refreshShopUI()
+                return@setOnClickListener
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("🪙 추가 게임 시간 교환")
+                .setMessage(
+                    "${currentCost}코인을 사용해 게임 시간 +${bonusMin}분을 충전할까요?\n\n" +
+                    "• 교환 후 남은 코인: ${rewardState.totalCoins - currentCost}코인\n" +
+                    "• 다음 교환 비용: ${followingCost}코인 (오늘 횟수 누적)"
+                )
+                .setPositiveButton("교환하기") { _, _ ->
+                    rewardState = rewardManager.loadState()
+                    val result = rewardManager.exchangeCoinsForBonusTime(rewardState)
+                    if (result.success) {
+                        AppLogger.logStudy(
+                            "COIN_EXCHANGE",
+                            result.message,
+                            mapOf(
+                                "spentCoins" to result.spentCoins,
+                                "addedMinutes" to result.addedMinutes,
+                                "exchangeCountToday" to result.exchangeCountToday,
+                                "nextCost" to result.nextCost
+                            )
+                        )
+                        ttsService.speakKorean("게임 시간 ${result.addedMinutes}분이 충전되었어요!")
+                        Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                    refreshShopUI()
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        }
+
+        refreshShopUI()
+        dialog.show()
+    }
+
+    /**
+     * 📊 학습 성실도 추적 및 앱 진단 보고서 다이얼로그
+     * - 최근 3일 / 7일 토글 지원
+     * - 부모님이 아이의 학습 추이와 취약점(오답 단어 등)을 즉시 파악
+     * - 전체 리포트 텍스트 복사(카톡/메모) 지원
+     */
+    private fun showStudyReportDialog() {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_study_report, null)
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton("닫기", null)
+            .create()
+
+        var selectedDays = AppLogger.getRetentionDays()
+
+        val btnToggle3 = dialogView.findViewById<Button>(R.id.btnToggle3Days)
+        val btnToggle7 = dialogView.findViewById<Button>(R.id.btnToggle7Days)
+        val tvSummarySessions = dialogView.findViewById<TextView>(R.id.tvSummarySessions)
+        val tvSummaryWords = dialogView.findViewById<TextView>(R.id.tvSummaryWords)
+        val tvSummaryQuiz = dialogView.findViewById<TextView>(R.id.tvSummaryQuiz)
+        val tvSummaryPron = dialogView.findViewById<TextView>(R.id.tvSummaryPron)
+        val tvSummaryRewards = dialogView.findViewById<TextView>(R.id.tvSummaryRewards)
+        val tvSummarySolveTime = dialogView.findViewById<TextView>(R.id.tvSummarySolveTime)
+        val tvSummaryAttitude = dialogView.findViewById<TextView>(R.id.tvSummaryAttitude)
+        val tvSummaryDaily = dialogView.findViewById<TextView>(R.id.tvSummaryDaily)
+
+        val tvDiagDifficultWords = dialogView.findViewById<TextView>(R.id.tvDiagDifficultWords)
+        val tvDiagHardPronWords = dialogView.findViewById<TextView>(R.id.tvDiagHardPronWords)
+        val tvDiagAbandonments = dialogView.findViewById<TextView>(R.id.tvDiagAbandonments)
+        val tvDiagErrors = dialogView.findViewById<TextView>(R.id.tvDiagErrors)
+        val btnCopyReport = dialogView.findViewById<Button>(R.id.btnCopyReport)
+        val tvRetentionInfo = dialogView.findViewById<TextView>(R.id.tvRetentionInfo)
+
+        fun updateReportUI(days: Int) {
+            selectedDays = days
+            if (days == 3) {
+                btnToggle3.setBackgroundColor(Color.parseColor("#4F46E5"))
+                btnToggle3.setTextColor(Color.WHITE)
+                btnToggle7.setBackgroundColor(Color.TRANSPARENT)
+                btnToggle7.setTextColor(Color.parseColor("#4F46E5"))
+            } else {
+                btnToggle7.setBackgroundColor(Color.parseColor("#4F46E5"))
+                btnToggle7.setTextColor(Color.WHITE)
+                btnToggle3.setBackgroundColor(Color.TRANSPARENT)
+                btnToggle3.setTextColor(Color.parseColor("#4F46E5"))
+            }
+
+            val summary = AppLogger.getStudySummary(days)
+            val diag = AppLogger.getImprovementDiagnosis(days)
+
+            tvSummarySessions.text = "• 학습 세션: 시작 ${summary.totalSessionsStarted}회 / 완료 ${summary.totalSessionsCompleted}회"
+            tvSummaryWords.text = "• 학습 단어: 총 ${summary.totalWordsStudied}단어"
+            tvSummaryQuiz.text = "• 퀴즈 정답률: ${summary.quizAccuracyPercent}% (정답 ${summary.quizCorrectCount}회 / 오답 ${summary.quizMistakeCount}회)"
+            tvSummaryPron.text = "• 발음 평가 평균 점수: ${summary.avgPronunciationScore}점 (총 ${summary.pronunciationAttempts}회 발화)"
+            tvSummaryRewards.text = "• 획득한 보상 시간: 총 +${summary.totalRewardMinutesEarned}분 (문장 보너스 ${summary.sentencePuzzlesCompleted}회 포함)"
+            tvSummarySolveTime.text = "• ⏱️ 평균 풀이 시간: 퀴즈 ${summary.avgQuizSolveTimeSec}초 / 예문 ${summary.avgSentenceSolveTimeSec}초"
+            tvSummaryAttitude.text = "• 👆 학습 태도: ${summary.attitudeDiagnosis} (연타 감지 ${summary.rapidSpamTapCount}회)"
+
+            if (summary.dailyStudyCounts.isEmpty()) {
+                tvSummaryDaily.text = "• 최근 일자별 학습 기록: 없음"
+            } else {
+                val dailyStr = summary.dailyStudyCounts.entries
+                    .sortedByDescending { it.key }
+                    .joinToString("\n") { "   - ${it.key}: ${it.value}회 완료" }
+                tvSummaryDaily.text = "• 일자별 공부 횟수:\n$dailyStr"
+            }
+
+            if (diag.difficultWords.isEmpty()) {
+                tvDiagDifficultWords.text = "   (오답 기록 없음 - 훌륭함! 👍)"
+            } else {
+                tvDiagDifficultWords.text = diag.difficultWords.mapIndexed { idx, pair ->
+                    "   ${idx + 1}. ${pair.first} (${pair.second}회 오답)"
+                }.joinToString("\n")
+            }
+
+            if (diag.hardPronunciationWords.isEmpty()) {
+                tvDiagHardPronWords.text = "   (발음 실패 기록 없음)"
+            } else {
+                tvDiagHardPronWords.text = diag.hardPronunciationWords.mapIndexed { idx, pair ->
+                    "   ${idx + 1}. ${pair.first} (${pair.second}회 실패)"
+                }.joinToString("\n")
+            }
+
+            if (diag.abandonmentPoints.isEmpty()) {
+                tvDiagAbandonments.text = "   (중도 이탈 없음 - 끝까지 잘 완료함 ✨)"
+            } else {
+                tvDiagAbandonments.text = diag.abandonmentPoints.entries.joinToString("\n") { (step, count) ->
+                    "   - $step : ${count}회 이탈"
+                }
+            }
+
+            tvDiagErrors.text = "• 음성인식(STT) 오류: ${diag.sttErrorCount}건 | 시스템 오류: ${diag.systemErrorCount}건"
+            tvRetentionInfo.text = "💡 메모리 및 용량 보호를 위해 오래된 로그는 ${days}일 후 자동 삭제됩니다."
+        }
+
+        btnToggle3.setOnClickListener {
+            AppLogger.setRetentionDays(3)
+            updateReportUI(3)
+        }
+
+        btnToggle7.setOnClickListener {
+            AppLogger.setRetentionDays(7)
+            updateReportUI(7)
+        }
+
+        btnCopyReport.setOnClickListener {
+            val reportText = AppLogger.exportReportAsText(selectedDays)
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText("WordRewardReport", reportText)
+            clipboard.setPrimaryClip(clip)
+            Toast.makeText(this, "📋 리포트 내용이 클립보드에 복사되었습니다!", Toast.LENGTH_SHORT).show()
+        }
+
+        updateReportUI(selectedDays)
+        dialog.show()
+    }
+
+    /**
+     * 🛡️ 보호자 PIN 인증 후 삭제 방지 보안 대시보드 진입
+     */
+    private fun promptParentPinForSecuritySettings() {
+        val pinManager = ParentPinManager(this)
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "보호자 6자리 PIN 입력"
+            textAlignment = EditText.TEXT_ALIGNMENT_CENTER
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("🔑 보호자 보안 설정 인증")
+            .setMessage("앱 삭제 방지 및 보안 설정을 열려면 보호자 6자리 PIN을 입력하세요.")
+            .setView(input)
+            .setPositiveButton("확인") { _, _ ->
+                if (pinManager.verifyPin(input.text.toString())) {
+                    showSecurityGuardDialog()
+                } else {
+                    AppLogger.logBlocker("SECURITY_SETTINGS_PIN_FAIL", "보안 설정 진입 PIN 불일치")
+                    Toast.makeText(this, "❌ 비밀번호가 올바르지 않습니다.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /**
+     * 🛡️ 앱 삭제 방지 & 설정 변조 방어 대시보드 (보호자 전용)
+     */
+    private fun showSecurityGuardDialog() {
+        val adminActive = SecurityGuardManager.isDeviceAdminActive(this)
+        val accessibilityActive = SecurityGuardManager.isAccessibilityGuardEnabled(this)
+        val usageActive = SecurityGuardManager.isUsageStatsGranted(this)
+        val overlayActive = SecurityGuardManager.isOverlayGranted(this)
+        val deviceOwnerActive = SecurityGuardManager.isDeviceOwner(this)
+        val bypassActive = SecurityGuardManager.isParentBypassActive(this)
+        val bypassRemSec = SecurityGuardManager.getParentBypassRemainingSeconds(this)
+
+        val statusSummary = buildString {
+            appendLine("현재 앱 삭제 방지 보호 상태:")
+            appendLine("• 1단계 기기 관리자 (삭제 버튼 차단): ${if (adminActive) "✅ 활성" else "❌ 미설정"}")
+            appendLine("• 2단계 접근성 감시 (설정/해제 차단): ${if (accessibilityActive) "✅ 활성" else "❌ 미설정"}")
+            appendLine("• 사용 정보 접근 권한: ${if (usageActive) "✅ 허용" else "❌ 미허용"}")
+            appendLine("• 다른 앱 위에 표시 권한: ${if (overlayActive) "✅ 허용" else "❌ 미허용"}")
+            appendLine("• 3단계 OS 최강 잠금 (Device Owner): ${if (deviceOwnerActive) "✅ 적용됨" else "⚪ 미적용 (선택)"}")
+            if (bypassActive) {
+                appendLine()
+                appendLine("🔓 보호자 설정 모드 활성 중 (남은 시간: ${bypassRemSec}초)")
+            }
+        }
+
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+
+        if (!adminActive) {
+            actions.add("1️⃣ 기기 관리자 활성화 (앱 삭제 버튼 차단)" to {
+                SecurityGuardManager.enableParentBypass(this)
+                safeStartActivity(SecurityGuardManager.createActivateDeviceAdminIntent(this))
+            })
+        } else {
+            actions.add("🔓 기기 관리자 해제 (보호자용 앱 삭제 준비)" to {
+                SecurityGuardManager.enableParentBypass(this)
+                SecurityGuardManager.deactivateDeviceAdmin(this)
+                updateSecurityButtonState()
+                Toast.makeText(this, "기기 관리자가 해제되었습니다. 이제 앱 삭제가 가능합니다.", Toast.LENGTH_LONG).show()
+            })
+        }
+
+        actions.add(
+            (if (accessibilityActive) "2️⃣ 접근성 감시 설정 열기 (현재 활성 ✅)" else "2️⃣ 접근성 삭제/설정 차단 켜기 (강력 추천)") to {
+                SecurityGuardManager.enableParentBypass(this)
+                Toast.makeText(
+                    this,
+                    "설치된 앱 > '단어먹고 게임타임 삭제 방지 보호 서비스'를 켜주세요!",
+                    Toast.LENGTH_LONG
+                ).show()
+                safeStartActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        )
+
+        if (!usageActive) {
+            actions.add("⚙️ 사용 정보 접근 권한 허용하기" to {
+                SecurityGuardManager.enableParentBypass(this)
+                safeStartActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            })
+        }
+
+        if (!overlayActive) {
+            actions.add("⚙️ 다른 앱 위에 표시 권한 허용하기" to {
+                SecurityGuardManager.enableParentBypass(this)
+                safeStartActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            })
+        }
+
+        if (bypassActive) {
+            actions.add("🔒 보호자 설정 모드 즉시 종료 (차단 재개)" to {
+                SecurityGuardManager.disableParentBypass(this)
+                updateSecurityButtonState()
+                Toast.makeText(this, "🔒 삭제/설정 변조 차단이 즉시 재개되었습니다.", Toast.LENGTH_SHORT).show()
+            })
+        } else {
+            actions.add("🔓 보호자 설정 모드 켜기 (3분간 차단 일시 해제)" to {
+                SecurityGuardManager.enableParentBypass(this)
+                updateSecurityButtonState()
+                Toast.makeText(this, "🔓 3분간 보호자 설정 모드가 활성화되었습니다.", Toast.LENGTH_LONG).show()
+            })
+        }
+
+        actions.add("📋 최강 잠금(Device Owner) ADB 명령어 복사" to {
+            val cmd = SecurityGuardManager.getDeviceOwnerAdbCommand(packageName)
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("DeviceOwnerADB", cmd))
+            Toast.makeText(this, "📋 ADB 명령어가 복사되었습니다:\n$cmd", Toast.LENGTH_LONG).show()
+        })
+
+        val itemLabels = actions.map { it.first }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("🛡️ 앱 삭제 방지 보안 설정")
+            .setItems(itemLabels) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNeutralButton("상태 요약 보기") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("🛡️ 보안 보호 상태")
+                    .setMessage(statusSummary)
+                    .setPositiveButton("확인", null)
+                    .show()
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun safeStartActivity(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "해당 설정 화면을 열 수 없습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onBackPressed() {
+        if (binding.viewStudy.visibility == View.VISIBLE) {
+            val step = if (binding.cardStudySentence.visibility == View.VISIBLE) "예문 퍼즐 단계" else "단어 카드 학습 단계"
+            AppLogger.logUx(
+                "SESSION_ABANDONED",
+                "단어 학습 중 뒤로가기로 홈 복귀 (단계: $step)",
+                mapOf("step" to step, "wordIndex" to studyIndex, "word" to getCurrentStudyWord().word)
+            )
+            showHomeView()
+        } else if (binding.viewQuiz.visibility == View.VISIBLE) {
+            AppLogger.logUx(
+                "SESSION_ABANDONED",
+                "퀴즈 도중 뒤로가기로 홈 복귀 (단계: 퀴즈 풀이 단계)",
+                mapOf("step" to "퀴즈 풀이 단계", "quizIndex" to quizIndex, "word" to getCurrentQuizWord().word)
+            )
+            showHomeView()
+        } else if (binding.viewSentenceQuiz.visibility == View.VISIBLE) {
+            AppLogger.logUx(
+                "SESSION_ABANDONED",
+                "보너스 문장 도중 뒤로가기로 홈 복귀 (단계: 보너스 문장 단계)",
+                mapOf("step" to "보너스 문장 단계")
+            )
+            showHomeView()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     override fun onDestroy() {
