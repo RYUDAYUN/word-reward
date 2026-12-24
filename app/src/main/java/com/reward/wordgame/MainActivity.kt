@@ -1137,7 +1137,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRewardInfoDialog() {
-        val nextCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+        val maxDaily = RewardConfig.MAX_DAILY_COIN_EXCHANGES
+        val exchangeStatus = if (RewardConfig.canExchangeMoreToday(rewardState.todayCoinExchangeCount)) {
+            val nextCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+            "현재 다음 교환: ${nextCost}코인 (${rewardState.todayCoinExchangeCount}/${maxDaily}회 사용)"
+        } else {
+            "오늘 교환 한도(${maxDaily}/${maxDaily}회) 도달"
+        }
         AlertDialog.Builder(this)
             .setTitle("🛡️ 보상 방어 기제 및 룰")
             .setMessage(
@@ -1145,7 +1151,7 @@ class MainActivity : AppCompatActivity() {
                 "• 적립 기준: 평일 단어 1개당 +2분, 주말 단어 1개당 +5분 적립!\n\n" +
                 "• 1일 최대 상한(Cap): 평일 최대 90분, 주말 180분 (현재 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분)\n\n" +
                 "• 상한 초과분: 시간 대신 코인(+10개)으로 전환됩니다.\n\n" +
-                "• 코인 교환(누진제): 추가 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 교환 시 1회 100코인 → 2회 200코인 → 3회 300코인씩 증가합니다. (현재 다음 교환: ${nextCost}코인, 매일 자정 초기화)\n\n" +
+                "• 코인 교환(2배 누진 · 하루 최대 ${maxDaily}회): 추가 게임 시간 +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 교환 시 1회 100코인 → 2회 200코인 → 3회 400코인 (${exchangeStatus}, 매일 자정 초기화)\n\n" +
                 "• 연속 학습(Streak): 3일 연속 달성 시 10분 쿠폰, 7일 연속 달성 시 20분 쿠폰 지급!"
             )
             .setNeutralButton("🪙 코인 교환소 열기") { _, _ ->
@@ -1186,25 +1192,38 @@ class MainActivity : AppCompatActivity() {
             tvShopCoins.text = "🪙 ${rewardState.totalCoins}코인"
             tvShopGameTime.text = "🎮 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분"
 
-            val nextOrder = rewardState.todayCoinExchangeCount + 1
-            val currentCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+            val maxDaily = RewardConfig.MAX_DAILY_COIN_EXCHANGES
             val bonusMin = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
 
-            tvExchangeStepInfo.text = "오늘 ${nextOrder}번째 교환: ${currentCost}코인 → 게임 시간 +${bonusMin}분"
-            btnExchangeBonusTime.text = "🪙 ${currentCost}코인 → +${bonusMin}분 교환"
-
-            val canAfford = rewardState.totalCoins >= currentCost
-            btnExchangeBonusTime.isEnabled = canAfford
-            btnExchangeBonusTime.backgroundTintList = ColorStateList.valueOf(
-                Color.parseColor(if (canAfford) "#D97706" else "#CBD5E1")
-            )
-
-            if (canAfford) {
-                tvExchangeHint.visibility = View.GONE
-            } else {
-                val shortage = currentCost - rewardState.totalCoins
-                tvExchangeHint.text = "코인이 ${shortage}개 더 필요해요! (하루 상한 달성 후 단어 공부로 적립)"
+            if (!RewardConfig.canExchangeMoreToday(rewardState.todayCoinExchangeCount)) {
+                tvExchangeStepInfo.text = "오늘 교환 완료 (${maxDaily} / ${maxDaily}회 · 총 +${maxDaily * bonusMin}분)"
+                btnExchangeBonusTime.text = "✅ 오늘 교환 한도 도달 (${maxDaily}/${maxDaily}회)"
+                btnExchangeBonusTime.isEnabled = false
+                btnExchangeBonusTime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
+                tvExchangeHint.setTextColor(Color.parseColor("#64748B"))
+                tvExchangeHint.text = "내일 자정이 지나면 다시 100코인부터 교환할 수 있어요!"
                 tvExchangeHint.visibility = View.VISIBLE
+            } else {
+                val nextOrder = rewardState.todayCoinExchangeCount + 1
+                val currentCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
+
+                tvExchangeStepInfo.text = "오늘 ${nextOrder}/${maxDaily}번째 교환: ${currentCost}코인 → 게임 시간 +${bonusMin}분"
+                btnExchangeBonusTime.text = "🪙 ${currentCost}코인 → +${bonusMin}분 교환"
+
+                val canAfford = rewardState.totalCoins >= currentCost
+                btnExchangeBonusTime.isEnabled = canAfford
+                btnExchangeBonusTime.backgroundTintList = ColorStateList.valueOf(
+                    Color.parseColor(if (canAfford) "#D97706" else "#CBD5E1")
+                )
+
+                if (canAfford) {
+                    tvExchangeHint.visibility = View.GONE
+                } else {
+                    val shortage = currentCost - rewardState.totalCoins
+                    tvExchangeHint.setTextColor(Color.parseColor("#DC2626"))
+                    tvExchangeHint.text = "코인이 ${shortage}개 더 필요해요! (하루 상한 달성 후 단어 공부로 적립)"
+                    tvExchangeHint.visibility = View.VISIBLE
+                }
             }
 
             // 쿠폰 목록 갱신
@@ -1301,8 +1320,14 @@ class MainActivity : AppCompatActivity() {
 
         btnExchangeBonusTime.setOnClickListener {
             rewardState = rewardManager.loadState()
+            val maxDaily = RewardConfig.MAX_DAILY_COIN_EXCHANGES
+            if (!RewardConfig.canExchangeMoreToday(rewardState.todayCoinExchangeCount)) {
+                Toast.makeText(this, "오늘 교환 한도(${maxDaily}/${maxDaily}회)를 모두 사용했어요!", Toast.LENGTH_SHORT).show()
+                refreshShopUI()
+                return@setOnClickListener
+            }
+
             val currentCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount)
-            val followingCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount + 1)
             val bonusMin = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
 
             if (rewardState.totalCoins < currentCost) {
@@ -1311,12 +1336,20 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            val isLastToday = (rewardState.todayCoinExchangeCount + 1) >= maxDaily
+            val nextInfoLine = if (isLastToday) {
+                "• 오늘 마지막(${maxDaily}/${maxDaily}회) 교환이에요!"
+            } else {
+                val followingCost = RewardConfig.getNextCoinExchangeCost(rewardState.todayCoinExchangeCount + 1)
+                "• 다음 교환 비용: ${followingCost}코인 (${rewardState.todayCoinExchangeCount + 2}/${maxDaily}회)"
+            }
+
             AlertDialog.Builder(this)
                 .setTitle("🪙 추가 게임 시간 교환")
                 .setMessage(
                     "${currentCost}코인을 사용해 게임 시간 +${bonusMin}분을 충전할까요?\n\n" +
                     "• 교환 후 남은 코인: ${rewardState.totalCoins - currentCost}코인\n" +
-                    "• 다음 교환 비용: ${followingCost}코인 (오늘 횟수 누적)"
+                    nextInfoLine
                 )
                 .setPositiveButton("교환하기") { _, _ ->
                     rewardState = rewardManager.loadState()

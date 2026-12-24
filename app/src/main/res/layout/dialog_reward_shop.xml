@@ -111,7 +111,7 @@
                 android:id="@+id/tvExchangeEscalationRule"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="💡 많이 바꿀수록 코인이 더 필요해요!\n(1회 100🪙 → 2회 200🪙 → 3회 300🪙 ... 매일 자정 초기화)"
+                android:text="💡 바꿀수록 코인이 2배씩 늘어나고, 하루 최대 3회(+30분)까지 교환할 수 있어요!\n(1회 100🪙 → 2회 200🪙 → 3회 400🪙 · 매일 자정 초기화)"
                 android:textColor="#64748B"
                 android:textSize="12sp"
                 android:layout_marginBottom="12dp" />

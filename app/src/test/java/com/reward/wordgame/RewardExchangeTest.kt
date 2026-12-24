@@ -30,70 +30,100 @@ class RewardExchangeTest {
     }
 
     @Test
-    fun progressiveExchangeCostIncreasesBy100EachTime() {
+    fun progressiveExchangeCostDoublesEachTime() {
         assertEquals(100, RewardConfig.getNextCoinExchangeCost(0))
         assertEquals(200, RewardConfig.getNextCoinExchangeCost(1))
-        assertEquals(300, RewardConfig.getNextCoinExchangeCost(2))
-        assertEquals(400, RewardConfig.getNextCoinExchangeCost(3))
+        assertEquals(400, RewardConfig.getNextCoinExchangeCost(2))
+        assertEquals(800, RewardConfig.getNextCoinExchangeCost(3))
     }
 
     @Test
-    fun exchangeCoinsForBonusTimeEscalatesAndPersists() {
+    fun exchangeCoinsDoublesAndEnforcesDailyLimitOfThree() {
         val state = rewardManager.loadState()
-        state.totalCoins = 350
+        state.totalCoins = 2000
         state.todayEarnedMinutes = 90
         rewardManager.saveState(state)
 
-        // 1st exchange: 100 coins -> +10 min (remaining: 250 coins, 100 min, next cost: 200)
+        // 1st exchange: 100 coins -> +10 min (next: 200)
         val first = rewardManager.exchangeCoinsForBonusTime(state)
         assertTrue(first.success)
+        assertFalse(first.isDailyLimitReached)
         assertEquals(100, first.spentCoins)
         assertEquals(10, first.addedMinutes)
         assertEquals(200, first.nextCost)
-        assertEquals(1, first.exchangeCountToday)
-        assertEquals(250, state.totalCoins)
+        assertEquals(1900, state.totalCoins)
         assertEquals(100, state.todayEarnedMinutes)
 
-        // 2nd exchange: 200 coins -> +10 min (remaining: 50 coins, 110 min, next cost: 300)
+        // 2nd exchange: 200 coins -> +10 min (next: 400)
         val second = rewardManager.exchangeCoinsForBonusTime(state)
         assertTrue(second.success)
+        assertFalse(second.isDailyLimitReached)
         assertEquals(200, second.spentCoins)
         assertEquals(10, second.addedMinutes)
-        assertEquals(300, second.nextCost)
-        assertEquals(2, second.exchangeCountToday)
-        assertEquals(50, state.totalCoins)
+        assertEquals(400, second.nextCost)
+        assertEquals(1700, state.totalCoins)
         assertEquals(110, state.todayEarnedMinutes)
 
-        // 3rd exchange: needs 300 coins, only 50 available -> fails cleanly
+        // 3rd exchange: 400 coins -> +10 min (daily limit reached!)
         val third = rewardManager.exchangeCoinsForBonusTime(state)
-        assertFalse(third.success)
-        assertEquals(0, third.spentCoins)
-        assertEquals(0, third.addedMinutes)
-        assertEquals(300, third.nextCost)
-        assertEquals(50, state.totalCoins)
-        assertEquals(110, state.todayEarnedMinutes)
+        assertTrue(third.success)
+        assertTrue(third.isDailyLimitReached)
+        assertEquals(400, third.spentCoins)
+        assertEquals(10, third.addedMinutes)
+        assertEquals(0, third.nextCost)
+        assertEquals(1300, state.totalCoins)
+        assertEquals(120, state.todayEarnedMinutes)
 
-        // Reload from SharedPreferences and verify persistence
+        // 4th exchange: blocked by daily limit even though 1300 coins remain
+        val fourth = rewardManager.exchangeCoinsForBonusTime(state)
+        assertFalse(fourth.success)
+        assertTrue(fourth.isDailyLimitReached)
+        assertEquals(0, fourth.spentCoins)
+        assertEquals(1300, state.totalCoins)
+        assertEquals(120, state.todayEarnedMinutes)
+
+        // Reload and verify persistence
         val reloaded = rewardManager.loadState()
-        assertEquals(50, reloaded.totalCoins)
-        assertEquals(110, reloaded.todayEarnedMinutes)
-        assertEquals(2, reloaded.todayCoinExchangeCount)
+        assertEquals(1300, reloaded.totalCoins)
+        assertEquals(120, reloaded.todayEarnedMinutes)
+        assertEquals(3, reloaded.todayCoinExchangeCount)
+        assertFalse(RewardConfig.canExchangeMoreToday(reloaded.todayCoinExchangeCount))
     }
 
     @Test
-    fun midnightResetRestoresExchangeCostTo100() {
+    fun exchangeFailsWhenCoinsAreInsufficient() {
         val state = rewardManager.loadState()
-        state.currentDate = "2020-01-01" // 과거 날짜로 설정해 자정 리셋 유도
         state.totalCoins = 250
-        state.todayEarnedMinutes = 100
+        state.todayEarnedMinutes = 90
+        rewardManager.saveState(state)
+
+        // 1st succeeds (100 coins, 150 left)
+        assertTrue(rewardManager.exchangeCoinsForBonusTime(state).success)
+        assertEquals(150, state.totalCoins)
+
+        // 2nd needs 200 coins -> fails cleanly
+        val second = rewardManager.exchangeCoinsForBonusTime(state)
+        assertFalse(second.success)
+        assertFalse(second.isDailyLimitReached)
+        assertEquals(200, second.nextCost)
+        assertEquals(150, state.totalCoins)
+    }
+
+    @Test
+    fun midnightResetRestoresExchangeCostTo100AndLimit() {
+        val state = rewardManager.loadState()
+        state.currentDate = "2020-01-01"
+        state.totalCoins = 500
+        state.todayEarnedMinutes = 120
         state.todayCoinExchangeCount = 3
         state.studiedWordIds.add(1)
         rewardManager.saveState(state)
 
         val resetState = rewardManager.loadState()
         assertEquals(0, resetState.todayCoinExchangeCount)
+        assertTrue(RewardConfig.canExchangeMoreToday(resetState.todayCoinExchangeCount))
         assertEquals(100, RewardConfig.getNextCoinExchangeCost(resetState.todayCoinExchangeCount))
-        assertEquals(250, resetState.totalCoins)
+        assertEquals(500, resetState.totalCoins)
         assertEquals(0, resetState.todayEarnedMinutes)
     }
 
@@ -109,7 +139,6 @@ class RewardExchangeTest {
         assertEquals(30, state.todayEarnedMinutes)
         assertTrue(state.activeCoupons.first().isUsed)
 
-        // 중복 사용 불가
         assertFalse(rewardManager.useCoupon(state, "c1"))
         assertEquals(30, state.todayEarnedMinutes)
     }

@@ -25,7 +25,8 @@ data class UserRewardState(
     val activeCoupons: MutableList<Coupon> = mutableListOf(),
     val studiedWordIds: MutableList<Int> = mutableListOf(),
     var allTimeLearnedCount: Int = 0,
-    var todayCoinExchangeCount: Int = 0
+    var todayCoinExchangeCount: Int = 0,
+    var usedSecondsInCurrentMinute: Int = 0
 )
 
 object RewardConfig {
@@ -33,10 +34,11 @@ object RewardConfig {
     const val WEEKEND_MINUTES_PER_WORD = 5 // 주말 단어 1개당 5분 적립
     const val MINUTES_PER_WORD = 2        // 하위 호환용 기본값
     const val COINS_PER_EXCESS_WORD = 10  // 상한 도달 후 단어 1개당 코인 10개 전환
+    const val COMBO_BONUS_COINS = 2       // 힌트 없이 노미스 정답 시 보너스 코인
     const val WEEKDAY_CAP_MINUTES = 90    // 평일 일일 상한 90분 (1시간 30분)
     const val WEEKEND_CAP_MINUTES = 180   // 주말 일일 상한 180분 (3시간)
     const val STREAK_3_BONUS_MINUTES = 10 // 3일 연속 달성 시 10분 쿠폰
-    const val STREAK_7_BONUS_MINUTES = 20 // 7일 연속 달성 시 20분 쿠폰
+    const val STREAK_7_BONUS_MINUTES = 20 // 7일 연속 달성(및 매 7일) 시 20분 쿠폰
     const val COIN_EXCHANGE_BONUS_MINUTES = 10 // 코인 교환 시 추가 게임 시간 (+10분)
     const val COIN_EXCHANGE_BASE_COST = 100    // 오늘 첫 교환 비용 (100코인)
     const val COIN_EXCHANGE_STEP_COST = 100    // 교환할 때마다 증가하는 비용 (+100코인 누진)
