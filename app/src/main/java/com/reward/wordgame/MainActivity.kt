@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -33,6 +34,7 @@ import com.reward.wordgame.data.WordDatabaseHelper
 import com.reward.wordgame.data.WordRepository
 import com.reward.wordgame.databinding.ActivityMainBinding
 import com.reward.wordgame.model.LogLevel
+import com.reward.wordgame.model.PotionType
 import com.reward.wordgame.model.RewardConfig
 import com.reward.wordgame.model.UserRewardState
 import com.reward.wordgame.model.WordItem
@@ -45,6 +47,7 @@ import com.reward.wordgame.service.RewardPreferencesManager
 import com.reward.wordgame.service.SecurityGuardManager
 import com.reward.wordgame.service.SentencePuzzleHelper
 import com.reward.wordgame.service.SentencePuzzleHelper.AdaptiveQuizType
+import com.reward.wordgame.service.TapPaceGuard
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -61,13 +64,18 @@ class MainActivity : AppCompatActivity() {
     private var sessionWords: List<WordItem> = emptyList()
     private var currentThemeFilter: String? = null
     private var studyIndex = 0
-    private var quizIndex = 0
+    private var quizQueue: MutableList<WordItem> = mutableListOf()
+    private var quizCompletedCount = 0
+    private var quizQuestionSequence = 0
+    private val quizFailedWordIds: MutableSet<Int> = mutableSetOf()
+    private val quizDeferredWordIds: MutableSet<Int> = mutableSetOf()
     private var quizScore = 0
     private var quizCombo = 0
 
-    // 단어 카드 1단계 참여 확인 (무지성 스킵 방지)
+    // 단어 카드 1단계 참여 확인 (0.37초 스킵 차단 & 최소 노출 시간 보장)
     private var currentWordPracticed = false
-    private var enableReadAloudRunnable: Runnable? = null
+    private var wordCardShownTime = 0L
+    private var wordCardCountdownRunnable: Runnable? = null
 
     // 적응형 퀴즈 상태
     private var currentQuizType: AdaptiveQuizType = AdaptiveQuizType.LISTENING_CHOICE
@@ -78,25 +86,28 @@ class MainActivity : AppCompatActivity() {
     private var quizWordRecordedFailure = false
     private var quizUsedHint = false
 
-    // 📖 단어별 2단계 예문 퍼즐 관리 (대문자/마침표 치트키 제거)
+    // 📖 단어별 2단계 예문 퍼즐 관리 (대문자/마침표 치트키 제거 + 연타 차단)
     private var studySentenceData: SentencePuzzleHelper.SentencePuzzleData? = null
     private var studySentenceSelectedTokens: MutableList<String> = mutableListOf()
-    private var sentenceConsecutiveMistakes = 0
     private var sentenceQuestionStartTime = 0L
-    private var sentenceLastTapTime = 0L
-    private var sentenceRapidSpamTaps = 0
     private var sentenceWrongTapsCount = 0
+    private val studySentenceGuard = TapPaceGuard()
+    private var studySentenceUnlockRunnable: Runnable? = null
 
-    // 👑 최종 보너스 문장 챌린지 관리 (문장 빈칸 채우기 / 어순 퍼즐)
+    // 👑 최종 보너스 문장 챌린지 관리 (문장 빈칸 채우기 / 어순 퍼즐 + 연타 차단)
     private var sentenceBonusWord: WordItem? = null
     private var bonusSentenceData: SentencePuzzleHelper.SentencePuzzleData? = null
     private var sentenceSelectedTokens: MutableList<String> = mutableListOf()
+    private var bonusSentenceStartTime = 0L
+    private var bonusSentenceWrongTaps = 0
+    private val bonusSentenceGuard = TapPaceGuard()
+    private var bonusSentenceUnlockRunnable: Runnable? = null
 
-    // ⏱️ 퀴즈 풀이 시간 및 무지성 연타(찍기) 추적 변수
+    // ⏱️ 퀴즈 풀이 시간 및 무지성 연타(찍기) 방지 가드
     private var quizQuestionStartTime = 0L
-    private var quizLastTapTime = 0L
-    private var quizRapidSpamTaps = 0
     private var quizWrongTapsCount = 0
+    private val quizTapGuard = TapPaceGuard()
+    private var quizUnlockRunnable: Runnable? = null
 
     // 🔊 자동 재생용 러너블
     private var pendingAutoPlayRunnable: Runnable? = null
@@ -260,10 +271,19 @@ class MainActivity : AppCompatActivity() {
         // [단어 학습 1단계 -> 2단계 전환] 예문 퍼즐 풀러 가기 버튼
         binding.btnGoToSentenceStep.setOnClickListener {
             if (!currentWordPracticed) {
-                Toast.makeText(this, "먼저 마이크 발음하기 또는 '큰 소리로 따라 읽었어요!'를 눌러주세요 🎤", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "먼저 원어민 발음을 듣고 마이크(🎤) 또는 '따라 읽었어요!'를 눌러주세요", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            AppLogger.logUx("NAVIGATE_TO_SENTENCE_STEP", "단어 카드에서 예문 퍼즐 단계로 이동", mapOf("word" to getCurrentStudyWord().word))
+            val dwellSec = if (wordCardShownTime > 0L) {
+                String.format(Locale.US, "%.1f", (SystemClock.elapsedRealtime() - wordCardShownTime) / 1000.0).toDouble()
+            } else {
+                0.0
+            }
+            AppLogger.logUx(
+                "NAVIGATE_TO_SENTENCE_STEP",
+                "단어 카드에서 예문 퍼즐 단계로 이동 (${dwellSec}초 학습)",
+                mapOf("word" to getCurrentStudyWord().word, "dwellSec" to dwellSec)
+            )
             showStudySentenceStep()
         }
 
@@ -277,7 +297,7 @@ class MainActivity : AppCompatActivity() {
         // [단어 학습 2단계] 예문 다시 풀기
         binding.btnResetStudySentence.setOnClickListener {
             AppLogger.logUx("RESET_SENTENCE_PUZZLE", "예문 퍼즐 초기화(다시 풀기)", mapOf("word" to getCurrentStudyWord().word))
-            setupStudySentencePuzzle(getCurrentStudyWord())
+            setupStudySentencePuzzle(getCurrentStudyWord(), preserveStats = true)
         }
 
         // [단어 학습 2단계 -> 다음 단어 or 퀴즈 시작]
@@ -316,12 +336,18 @@ class MainActivity : AppCompatActivity() {
             sentenceBonusWord?.let { ttsService.speakEnglish(it.exampleEn) }
         }
         binding.btnResetSentencePuzzle.setOnClickListener {
-            sentenceBonusWord?.let { setupBonusSentenceOrderPuzzle(it) }
+            sentenceBonusWord?.let { setupBonusSentenceOrderPuzzle(it, preserveStats = true) }
         }
 
-        // 상단 코인 배지 클릭: 코인 교환소 & 쿠폰함
+        // 상단 코인 배지 클릭: 코인 상점 & 포션·쿠폰함
         binding.tvCoins.setOnClickListener {
-            AppLogger.logUx("HEADER_COINS_CLICK", "상단 코인 배지 클릭 -> 코인 교환소 열기")
+            AppLogger.logUx("HEADER_COINS_CLICK", "상단 코인 배지 클릭 -> 코인 상점 열기")
+            showRewardShopDialog()
+        }
+
+        // 상단 활성 포션 배너 클릭: 코인 상점 & 포션 보관함
+        binding.tvActivePotionBanner.setOnClickListener {
+            AppLogger.logUx("HEADER_POTION_BANNER_CLICK", "상단 2배 포션 배너 클릭 -> 코인 상점 열기")
             showRewardShopDialog()
         }
 
@@ -407,7 +433,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startQuizSession() {
-        quizIndex = 0
+        quizQueue = sessionWords.toMutableList()
+        quizCompletedCount = 0
+        quizQuestionSequence = 0
+        quizFailedWordIds.clear()
+        quizDeferredWordIds.clear()
         quizScore = 0
         quizCombo = 0
 
@@ -422,13 +452,25 @@ class MainActivity : AppCompatActivity() {
         binding.viewQuiz.visibility = View.VISIBLE
         binding.viewSentenceQuiz.visibility = View.GONE
 
+        rewardState = rewardManager.loadState()
+        updateHeaderUI()
         updateQuizUI()
     }
 
     private fun promptStartQuiz() {
+        rewardState = rewardManager.loadState()
+        val potionNote = when {
+            rewardState.doubleTimeRemainingWords > 0 &&
+                rewardState.todayEarnedMinutes < rewardState.todayCapMinutes ->
+                "\n\n🧪 2배 시간 포션 발동 중! (남은 ${rewardState.doubleTimeRemainingWords}단어 · 단어당 +${RewardConfig.getMinutesPerWord() * RewardConfig.DOUBLE_TIME_MULTIPLIER}분)"
+            rewardState.totalOwnedPotions() > 0 &&
+                rewardState.todayEarnedMinutes < rewardState.todayCapMinutes ->
+                "\n\n💡 보관함에 2배 포션 ${rewardState.totalOwnedPotions()}개가 있어요! 상단 코인을 눌러 마시고 시작할 수도 있어요."
+            else -> ""
+        }
         AlertDialog.Builder(this)
             .setTitle("🎉 ${sessionWords.size}개 단어 & 예문 학습 완료!")
-            .setMessage("이제 방금 배운 ${sessionWords.size}단어를 맞춤 퀴즈로 확인해볼까요?\n힌트 없이 한 번에 맞추면 보너스 코인(+${RewardConfig.COMBO_BONUS_COINS}🪙)도 추가로 받아요! 🌟")
+            .setMessage("이제 방금 배운 ${sessionWords.size}단어를 맞춤 퀴즈로 확인해볼까요?\n힌트 없이 한 번에 맞추면 보너스 코인(+${RewardConfig.COMBO_BONUS_COINS}🪙)도 추가로 받아요! 🌟$potionNote")
             .setPositiveButton("🧩 퀴즈 풀러 가기!") { _, _ ->
                 startQuizSession()
             }
@@ -450,12 +492,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun cancelPendingStudyCallbacks() {
         pendingAutoPlayRunnable?.let { binding.root.removeCallbacks(it) }
-        enableReadAloudRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingAutoPlayRunnable = null
+        wordCardCountdownRunnable?.let { binding.root.removeCallbacks(it) }
+        wordCardCountdownRunnable = null
+        studySentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        studySentenceUnlockRunnable = null
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        quizUnlockRunnable = null
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        bonusSentenceUnlockRunnable = null
     }
 
     private fun showStudyWordStep() {
+        studySentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
         binding.cardStudyWord.visibility = View.VISIBLE
         binding.cardStudySentence.visibility = View.GONE
+        binding.viewStudy.post { binding.viewStudy.scrollTo(0, 0) }
     }
 
     private fun showStudySentenceStep() {
@@ -466,7 +518,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun markCurrentWordPracticed(feedback: String, isSuccessColor: Boolean) {
+        wordCardCountdownRunnable?.let { binding.root.removeCallbacks(it) }
+        wordCardCountdownRunnable = null
         currentWordPracticed = true
+        binding.btnConfirmReadAloud.isEnabled = true
+        binding.btnConfirmReadAloud.alpha = 1.0f
+        binding.btnConfirmReadAloud.text = "🗣️ 큰 소리로 따라 읽었어요! (완료)"
         binding.btnGoToSentenceStep.isEnabled = true
         binding.btnGoToSentenceStep.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#2563EB"))
         binding.btnGoToSentenceStep.text = "🧩 2단계: 예문 퍼즐 맞추기 ▶"
@@ -570,15 +627,17 @@ class MainActivity : AppCompatActivity() {
             binding.tvPronunciation.setOnClickListener(null)
         }
 
-        // 스킵 방지: 마이크 발음 성공 또는 1.2초 후 활성화된 '따라 읽었어요' 클릭 시 다음 단계 해금
+        // 스킵 방지: 마이크 발음 성공 시 즉시 해금, 자가 확인 버튼은 최소 2.5초 카운트다운 후 해금
+        wordCardShownTime = SystemClock.elapsedRealtime()
         currentWordPracticed = false
         binding.btnGoToSentenceStep.isEnabled = false
         binding.btnGoToSentenceStep.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
         binding.btnGoToSentenceStep.text = "🎤 발음 따라 읽고 2단계 열기"
         binding.btnConfirmReadAloud.isEnabled = false
-        binding.btnConfirmReadAloud.alpha = 0.5f
+        binding.btnConfirmReadAloud.alpha = 0.55f
+        binding.btnConfirmReadAloud.text = "🔊 발음을 듣고 눈으로 익혀요 (3초)"
 
-        binding.tvFeedback.text = "먼저 원어민 발음을 듣고 마이크(🎤)로 따라 말해 보세요!"
+        binding.tvFeedback.text = "원어민 발음을 듣고 마이크(🎤)로 말하면 바로 다음 단계가 열려요!"
         binding.tvFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.darker_gray))
 
         // 🔊 단어 카드 진입 시 원어민 발음 자동 재생
@@ -589,25 +648,66 @@ class MainActivity : AppCompatActivity() {
         }
         binding.root.postDelayed(pendingAutoPlayRunnable!!, 250)
 
-        enableReadAloudRunnable = Runnable {
-            if (!isDestroyed && !isFinishing) {
-                binding.btnConfirmReadAloud.isEnabled = true
-                binding.btnConfirmReadAloud.alpha = 1.0f
-            }
-        }
-        binding.root.postDelayed(enableReadAloudRunnable!!, 1200)
+        startWordCardReadAloudCountdown()
     }
 
-    private fun setupStudySentencePuzzle(word: WordItem) {
+    private fun startWordCardReadAloudCountdown() {
+        wordCardCountdownRunnable?.let { binding.root.removeCallbacks(it) }
+        val unlockAt = wordCardShownTime + TapPaceGuard.WORD_CARD_MIN_STUDY_MS
+        val tick = object : Runnable {
+            override fun run() {
+                if (isDestroyed || isFinishing || binding.cardStudyWord.visibility != View.VISIBLE || currentWordPracticed) {
+                    return
+                }
+                val remainingMs = unlockAt - SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) {
+                    binding.btnConfirmReadAloud.isEnabled = true
+                    binding.btnConfirmReadAloud.alpha = 1.0f
+                    binding.btnConfirmReadAloud.text = "🗣️ 큰 소리로 따라 읽었어요!"
+                } else {
+                    val secLeft = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                    binding.btnConfirmReadAloud.text = "🔊 발음을 듣고 눈으로 익혀요 (${secLeft}초)"
+                    binding.root.postDelayed(this, 250L)
+                }
+            }
+        }
+        wordCardCountdownRunnable = tick
+        binding.root.postDelayed(tick, 250L)
+    }
+
+    private fun setupStudySentencePuzzle(
+        word: WordItem,
+        preserveStats: Boolean = false,
+        isSpamReset: Boolean = false
+    ) {
+        studySentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        studySentenceUnlockRunnable = null
+        pendingAutoPlayRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingAutoPlayRunnable = null
+
         binding.tvStudySentenceKo.text = word.exampleKo
-        binding.tvStudySentenceFeedback.text = ""
         binding.btnNextWordAfterSentence.visibility = View.GONE
 
-        sentenceQuestionStartTime = System.currentTimeMillis()
-        sentenceLastTapTime = 0L
-        sentenceRapidSpamTaps = 0
-        sentenceWrongTapsCount = 0
-        sentenceConsecutiveMistakes = 0
+        val now = SystemClock.elapsedRealtime()
+        val initialWaitMs = if (isSpamReset) {
+            studySentenceGuard.resetAfterSpamReset(now, TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS)
+            binding.tvStudySentenceFeedback.text =
+                "🔄 너무 빠르게 막 눌러서 퍼즐이 처음부터 다시 섞였어요! 소리를 듣고 천천히 맞춰봐요 🔊"
+            binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS
+        } else if (preserveStats) {
+            studySentenceGuard.reset(now, TapPaceGuard.INITIAL_SENTENCE_GUARD_MS, preserveStats = true)
+            binding.tvStudySentenceFeedback.text = "🔊 문장 소리를 듣고 알맞은 순서대로 골라보세요!"
+            binding.tvStudySentenceFeedback.setTextColor(Color.parseColor("#4F46E5"))
+            TapPaceGuard.INITIAL_SENTENCE_GUARD_MS
+        } else {
+            sentenceQuestionStartTime = now
+            sentenceWrongTapsCount = 0
+            studySentenceGuard.reset(now, TapPaceGuard.INITIAL_SENTENCE_GUARD_MS, preserveStats = false)
+            binding.tvStudySentenceFeedback.text = "🔊 문장 소리를 듣고 알맞은 순서대로 골라보세요!"
+            binding.tvStudySentenceFeedback.setTextColor(Color.parseColor("#4F46E5"))
+            TapPaceGuard.INITIAL_SENTENCE_GUARD_MS
+        }
 
         studySentenceSelectedTokens.clear()
         binding.chipGroupStudySentenceSlots.removeAllViews()
@@ -632,8 +732,9 @@ class MainActivity : AppCompatActivity() {
 
         // 2. 치트키(대문자·마침표)가 제거된 조각 셔플
         val shuffledIndices = tokens.indices.shuffled()
-        for (idx in shuffledIndices) {
+        for ((pos, idx) in shuffledIndices.withIndex()) {
             val token = tokens[idx]
+            val targetId = "study_piece_${pos}_${idx}"
             val pieceChip = Chip(this).apply {
                 text = token
                 textSize = 15f
@@ -642,26 +743,87 @@ class MainActivity : AppCompatActivity() {
                 chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#EEF2FF"))
                 setTextColor(Color.parseColor("#4F46E5"))
                 setOnClickListener {
-                    handleStudySentencePieceClick(this, token, word)
+                    handleStudySentencePieceClick(this, targetId, token, word)
                 }
             }
             binding.chipGroupStudySentencePieces.addView(pieceChip)
         }
+
+        // 예문 진입 시 원어민 발음 자동 재생 + 초기 준비 보호 시각화
+        pendingAutoPlayRunnable = Runnable {
+            if (!isDestroyed && !isFinishing && binding.cardStudySentence.visibility == View.VISIBLE) {
+                ttsService.speakEnglish(word.exampleEn)
+            }
+        }
+        binding.root.postDelayed(pendingAutoPlayRunnable!!, if (isSpamReset) 0L else 200L)
+
+        scheduleStudySentenceCooldownVisual(initialWaitMs, clearRedHighlights = true)
     }
 
-    private fun handleStudySentencePieceClick(clickedChip: Chip, token: String, word: WordItem) {
+    private fun scheduleStudySentenceCooldownVisual(
+        durationMs: Long,
+        clearRedHighlights: Boolean
+    ) {
+        studySentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        setChipGroupDimmed(binding.chipGroupStudySentencePieces, dimmed = true)
+        val runnable = Runnable {
+            if (isDestroyed || isFinishing) return@Runnable
+            setChipGroupDimmed(binding.chipGroupStudySentencePieces, dimmed = false)
+            if (clearRedHighlights) {
+                restoreWrongChipColors(binding.chipGroupStudySentencePieces, "#EEF2FF", "#4F46E5")
+            }
+        }
+        studySentenceUnlockRunnable = runnable
+        binding.root.postDelayed(runnable, durationMs.coerceAtLeast(100L))
+    }
+
+    private fun handleStudySentencePieceClick(
+        clickedChip: Chip,
+        targetId: String,
+        token: String,
+        word: WordItem
+    ) {
         val puzzle = studySentenceData ?: return
         val expectedTokens = puzzle.expectedTokens
         val nextPos = studySentenceSelectedTokens.size
         if (nextPos >= expectedTokens.size) return
 
-        val now = System.currentTimeMillis()
-        val interval = if (sentenceLastTapTime > 0) now - sentenceLastTapTime else 9999L
-        sentenceLastTapTime = now
+        val now = SystemClock.elapsedRealtime()
+        when (val check = studySentenceGuard.checkTap(targetId, now)) {
+            is TapPaceGuard.TapCheckResult.IgnoredBounce -> return
+            is TapPaceGuard.TapCheckResult.BlockedInitialGuard -> {
+                binding.tvStudySentenceFeedback.text = "🔊 먼저 문장 소리를 듣고 알맞은 조각을 골라보세요!"
+                binding.tvStudySentenceFeedback.setTextColor(Color.parseColor("#4F46E5"))
+                return
+            }
+            is TapPaceGuard.TapCheckResult.BlockedCooldown -> {
+                if (check.escalatedToSpam) {
+                    AppLogger.logStudy(
+                        "SENTENCE_SPAM_TAP_DETECTED",
+                        "예문 퍼즐 쿨다운 중 연타 감지 (연타누적: ${check.totalSpamCount}회)",
+                        mapOf("word" to word.word, "rapidSpamTaps" to check.totalSpamCount)
+                    )
+                    ttsService.speakEnglish(word.exampleEn)
+                    if (check.shouldResetPuzzle) {
+                        setupStudySentencePuzzle(word, preserveStats = true, isSpamReset = true)
+                        return
+                    }
+                    binding.tvStudySentenceFeedback.text =
+                        "✋ 잠깐! 막 누르지 말고 문장 소리를 듣고 천천히 골라보세요! (2초 대기)"
+                    binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                    scheduleStudySentenceCooldownVisual(check.remainingMs, clearRedHighlights = true)
+                } else {
+                    binding.tvStudySentenceFeedback.text = "⏳ 잠깐만요! 소리를 듣고 천천히 골라보세요..."
+                    binding.tvStudySentenceFeedback.setTextColor(Color.parseColor("#B45309"))
+                }
+                return
+            }
+            is TapPaceGuard.TapCheckResult.Allowed -> Unit
+        }
 
         val expectedToken = expectedTokens[nextPos]
         if (token == expectedToken) {
-            sentenceConsecutiveMistakes = 0
+            studySentenceGuard.recordCorrectTap()
             studySentenceSelectedTokens.add(token)
             val slotChip = binding.chipGroupStudySentenceSlots.getChildAt(nextPos) as? Chip
             slotChip?.text = token
@@ -669,6 +831,7 @@ class MainActivity : AppCompatActivity() {
             slotChip?.setTextColor(Color.parseColor("#166534"))
 
             clickedChip.isEnabled = false
+            clickedChip.alpha = 1.0f
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#F1F5F9"))
             clickedChip.setTextColor(Color.parseColor("#94A3B8"))
             clickedChip.chipStrokeWidth = 0f
@@ -678,16 +841,18 @@ class MainActivity : AppCompatActivity() {
             ttsService.speakEnglish(token)
 
             if (studySentenceSelectedTokens.size == expectedTokens.size) {
+                studySentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
                 val durationSec = String.format(Locale.US, "%.1f", (now - sentenceQuestionStartTime) / 1000.0).toDouble()
+                val spamCount = studySentenceGuard.rapidSpamCount
                 AppLogger.logStudy(
                     "SENTENCE_COMPLETED",
-                    "단어 예문 퍼즐 완성: ${puzzle.finalSentence} (${durationSec}초 소요, 오답 ${sentenceWrongTapsCount}회, 연타 ${sentenceRapidSpamTaps}회)",
+                    "단어 예문 퍼즐 완성: ${puzzle.finalSentence} (${durationSec}초 소요, 오답 ${sentenceWrongTapsCount}회, 연타 ${spamCount}회)",
                     mapOf(
                         "word" to word.word,
                         "sentence" to puzzle.finalSentence,
                         "durationSec" to durationSec,
                         "wrongTaps" to sentenceWrongTapsCount,
-                        "rapidSpamTaps" to sentenceRapidSpamTaps
+                        "rapidSpamTaps" to spamCount
                     )
                 )
                 binding.tvStudySentenceFeedback.text = "🎉 완성! \"${puzzle.finalSentence}\""
@@ -701,32 +866,95 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             sentenceWrongTapsCount++
-            sentenceConsecutiveMistakes++
-            if (interval < 450) {
-                sentenceRapidSpamTaps++
-            }
+            val outcome = studySentenceGuard.recordWrongTap(now)
 
             AppLogger.logStudy(
                 "SENTENCE_TOKEN_MISTAKE",
-                "예문 퍼즐 오답 클릭: '$token' (간격 ${interval}ms, 연타의심: $sentenceRapidSpamTaps)",
+                "예문 퍼즐 오답 클릭: '$token' (간격 ${outcome.intervalSinceLastMistakeMs}ms, 연타의심: ${outcome.totalSpamCount})",
                 mapOf(
                     "word" to word.word,
                     "selectedToken" to token,
                     "expectedToken" to expectedToken,
-                    "intervalMs" to interval,
-                    "rapidSpamTaps" to sentenceRapidSpamTaps
+                    "intervalMs" to outcome.intervalSinceLastMistakeMs,
+                    "rapidSpamTaps" to outcome.totalSpamCount
                 )
             )
-            clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
 
-            // 2번 연속 틀리면 다음 순서에 올 조각에 부드러운 힌트 테두리 표시 (좌절 방지 스캐폴딩)
-            if (sentenceConsecutiveMistakes >= 2) {
-                highlightNextExpectedChip(binding.chipGroupStudySentencePieces, expectedToken)
-                binding.tvStudySentenceFeedback.text = "💡 힌트: 반짝이는 조각('$expectedToken')을 눌러보세요!"
-            } else {
-                binding.tvStudySentenceFeedback.text = "앗! 이번 순서에 들어갈 말이 아니에요. 문장 소리(🔊)를 들어볼까요?"
+            if (outcome.isSpam) {
+                AppLogger.logStudy(
+                    "SENTENCE_SPAM_TAP_DETECTED",
+                    "예문 퍼즐 빠른 연타 감지 (${outcome.intervalSinceLastMistakeMs}ms, 연타누적: ${outcome.totalSpamCount}회)",
+                    mapOf("word" to word.word, "intervalMs" to outcome.intervalSinceLastMistakeMs, "rapidSpamTaps" to outcome.totalSpamCount)
+                )
+                ttsService.speakEnglish(word.exampleEn)
+                if (outcome.shouldResetPuzzle) {
+                    setupStudySentencePuzzle(word, preserveStats = true, isSpamReset = true)
+                    return
+                }
+                clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+                binding.tvStudySentenceFeedback.text =
+                    "✋ 막 누르면 힌트가 나오지 않아요! 문장 소리를 듣고 천천히 찾아보세요. (2초 대기)"
+                binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                scheduleStudySentenceCooldownVisual(outcome.cooldownMs, clearRedHighlights = true)
+                return
+            }
+
+            clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+            ttsService.speakEnglish(word.exampleEn)
+
+            // 연타로 답을 떠먹는 치트 차단: 차분히 고민한 오답에만 단계적 힌트 제공
+            val isCleanAttempt = studySentenceGuard.rapidSpamCount == 0
+            when {
+                outcome.consecutiveMistakes >= 3 && isCleanAttempt -> {
+                    highlightNextExpectedChip(binding.chipGroupStudySentencePieces, expectedToken)
+                    binding.tvStudySentenceFeedback.text = "💡 힌트: 노랗게 빛나는 조각을 소리와 함께 확인해 보세요!"
+                }
+                outcome.consecutiveMistakes >= 2 && isCleanAttempt -> {
+                    binding.tvStudySentenceFeedback.text =
+                        "💡 힌트: '${expectedToken.first()}...' 으로 시작하는 조각을 찾아보세요!"
+                }
+                else -> {
+                    binding.tvStudySentenceFeedback.text =
+                        "앗! 이번 순서에 들어갈 말이 아니에요. 문장 소리(🔊)를 듣고 다시 골라볼까요?"
+                }
             }
             binding.tvStudySentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            scheduleStudySentenceCooldownVisual(outcome.cooldownMs, clearRedHighlights = true)
+        }
+    }
+
+    private fun setChipGroupDimmed(group: com.google.android.material.chip.ChipGroup, dimmed: Boolean) {
+        val targetAlpha = if (dimmed) 0.55f else 1.0f
+        for (i in 0 until group.childCount) {
+            val chip = group.getChildAt(i) as? Chip ?: continue
+            if (chip.isEnabled) {
+                chip.alpha = targetAlpha
+            }
+        }
+    }
+
+    private fun restoreWrongChipColors(
+        group: com.google.android.material.chip.ChipGroup,
+        defaultBgHex: String,
+        defaultTextHex: String
+    ) {
+        val defaultBg = ColorStateList.valueOf(Color.parseColor(defaultBgHex))
+        val defaultText = Color.parseColor(defaultTextHex)
+        for (i in 0 until group.childCount) {
+            val chip = group.getChildAt(i) as? Chip ?: continue
+            if (chip.isEnabled && chip.chipStrokeWidth == 0f) {
+                chip.chipBackgroundColor = defaultBg
+                chip.setTextColor(defaultText)
+            }
+        }
+    }
+
+    private fun setChoiceButtonsDimmed(buttons: List<Button>, dimmed: Boolean) {
+        val targetAlpha = if (dimmed) 0.55f else 1.0f
+        for (btn in buttons) {
+            if (btn.visibility == View.VISIBLE && btn.isEnabled) {
+                btn.alpha = targetAlpha
+            }
         }
     }
 
@@ -742,12 +970,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resetSentencePieceHints(group: com.google.android.material.chip.ChipGroup) {
+    private fun resetSentencePieceHints(
+        group: com.google.android.material.chip.ChipGroup,
+        defaultBgHex: String = "#EEF2FF",
+        defaultTextHex: String = "#4F46E5"
+    ) {
+        val bg = ColorStateList.valueOf(Color.parseColor(defaultBgHex))
+        val textColor = Color.parseColor(defaultTextHex)
         for (i in 0 until group.childCount) {
             val chip = group.getChildAt(i) as? Chip ?: continue
             if (chip.isEnabled) {
-                chip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#EEF2FF"))
+                chip.chipBackgroundColor = bg
+                chip.setTextColor(textColor)
                 chip.chipStrokeWidth = 0f
+                chip.alpha = 1.0f
             }
         }
     }
@@ -757,19 +993,24 @@ class MainActivity : AppCompatActivity() {
     // =========================================================
 
     private fun getCurrentQuizWord(): WordItem =
-        sessionWords.getOrElse(quizIndex) { WordRepository.words.first() }
+        quizQueue.firstOrNull() ?: sessionWords.firstOrNull() ?: WordRepository.words.first()
 
     private fun updateQuizUI() {
         val word = getCurrentQuizWord()
         val progress = wordDbHelper.getWordProgress(word.id)
         val stage = progress?.reviewStage ?: 0
 
-        currentQuizType = SentencePuzzleHelper.chooseQuizType(stage, word, quizIndex)
+        currentQuizType = SentencePuzzleHelper.chooseQuizType(stage, word, quizQuestionSequence++)
         quizMistakeCount = 0
-        quizWordRecordedFailure = false
+        quizWordRecordedFailure = word.id in quizFailedWordIds
         quizUsedHint = false
 
-        binding.tvQuizProgress.text = "🧩 퀴즈 ${quizIndex + 1} / ${sessionWords.size}"
+        val isDeferredRetry = word.id in quizDeferredWordIds
+        binding.tvQuizProgress.text = if (isDeferredRetry) {
+            "🧩 퀴즈 ${quizCompletedCount + 1} / ${sessionWords.size} (다시 도전!)"
+        } else {
+            "🧩 퀴즈 ${quizCompletedCount + 1} / ${sessionWords.size}"
+        }
         binding.tvQuizScore.text = "⭐ 획득 점수: ${quizScore}점"
         updateComboBadge()
 
@@ -800,24 +1041,78 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupCurrentQuizUI(word: WordItem, keepMistakeCount: Boolean) {
-        if (!keepMistakeCount) {
-            quizMistakeCount = 0
+    private fun setupCurrentQuizUI(
+        word: WordItem,
+        keepMistakeCount: Boolean,
+        isSpamReset: Boolean = false
+    ) {
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        quizUnlockRunnable = null
+
+        val now = SystemClock.elapsedRealtime()
+        val initialGuardMs = when (currentQuizType) {
+            AdaptiveQuizType.LISTENING_CHOICE -> TapPaceGuard.INITIAL_LISTENING_GUARD_MS
+            else -> TapPaceGuard.INITIAL_READING_GUARD_MS
         }
-        quizQuestionStartTime = System.currentTimeMillis()
-        quizLastTapTime = 0L
-        quizRapidSpamTaps = 0
-        quizWrongTapsCount = 0
+
+        val waitMs = when {
+            isSpamReset -> {
+                quizTapGuard.resetAfterSpamReset(now, TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS)
+                TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS
+            }
+            keepMistakeCount -> {
+                quizTapGuard.reset(now, initialGuardMs, preserveStats = true)
+                initialGuardMs
+            }
+            else -> {
+                quizMistakeCount = 0
+                quizQuestionStartTime = now
+                quizWrongTapsCount = 0
+                quizTapGuard.reset(now, initialGuardMs, preserveStats = false)
+                initialGuardMs
+            }
+        }
 
         when (currentQuizType) {
-            AdaptiveQuizType.LISTENING_CHOICE -> setupListeningChoiceQuiz(word)
-            AdaptiveQuizType.READING_CHOICE -> setupReadingChoiceQuiz(word)
-            AdaptiveQuizType.PHONICS_CLOZE -> setupPhonicsClozeQuiz(word)
-            AdaptiveQuizType.FULL_SPELLING -> setupFullSpellingQuiz(word)
+            AdaptiveQuizType.LISTENING_CHOICE -> setupListeningChoiceQuiz(word, waitMs)
+            AdaptiveQuizType.READING_CHOICE -> setupReadingChoiceQuiz(word, waitMs)
+            AdaptiveQuizType.PHONICS_CLOZE -> setupPhonicsClozeQuiz(word, waitMs)
+            AdaptiveQuizType.FULL_SPELLING -> setupFullSpellingQuiz(word, waitMs)
         }
     }
 
-    private fun setupListeningChoiceQuiz(word: WordItem) {
+    private fun getQuizChoiceButtons(): List<Button> = listOf(
+        binding.btnQuizChoice1,
+        binding.btnQuizChoice2,
+        binding.btnQuizChoice3,
+        binding.btnQuizChoice4
+    )
+
+    private fun scheduleQuizChoiceCooldownVisual(durationMs: Long) {
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        val buttons = getQuizChoiceButtons()
+        setChoiceButtonsDimmed(buttons, dimmed = true)
+        val runnable = Runnable {
+            if (isDestroyed || isFinishing) return@Runnable
+            setChoiceButtonsDimmed(buttons, dimmed = false)
+        }
+        quizUnlockRunnable = runnable
+        binding.root.postDelayed(runnable, durationMs.coerceAtLeast(100L))
+    }
+
+    private fun scheduleQuizSpellingCooldownVisual(durationMs: Long) {
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        setChipGroupDimmed(binding.chipGroupScrambledPieces, dimmed = true)
+        val runnable = Runnable {
+            if (isDestroyed || isFinishing) return@Runnable
+            setChipGroupDimmed(binding.chipGroupScrambledPieces, dimmed = false)
+            restoreWrongChipColors(binding.chipGroupScrambledPieces, "#FEE2E2", "#991B1B")
+        }
+        quizUnlockRunnable = runnable
+        binding.root.postDelayed(runnable, durationMs.coerceAtLeast(100L))
+    }
+
+    private fun setupListeningChoiceQuiz(word: WordItem, waitMs: Long) {
         binding.tvQuizModeBadge.text = "🎧 1단계 퀴즈: 소리 듣고 뜻 고르기"
         binding.tvQuizEnglishPrompt.visibility = View.GONE
         binding.tvQuizMeaning.text = "🔊 원어민 발음을 듣고 알맞은 뜻을 골라보세요!"
@@ -827,14 +1122,17 @@ class MainActivity : AppCompatActivity() {
         binding.layoutQuizSpellingArea.visibility = View.GONE
 
         bindMultipleChoiceOptions(word, showEmojiOnOption = true)
-        binding.root.postDelayed({
+        scheduleQuizChoiceCooldownVisual(waitMs)
+        pendingAutoPlayRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingAutoPlayRunnable = Runnable {
             if (!isDestroyed && !isFinishing && binding.viewQuiz.visibility == View.VISIBLE) {
                 ttsService.speakEnglish(word.word)
             }
-        }, 250)
+        }
+        binding.root.postDelayed(pendingAutoPlayRunnable!!, 200)
     }
 
-    private fun setupReadingChoiceQuiz(word: WordItem) {
+    private fun setupReadingChoiceQuiz(word: WordItem, waitMs: Long) {
         binding.tvQuizModeBadge.text = "👀 1단계 퀴즈: 영단어 보고 뜻 고르기"
         binding.tvQuizEnglishPrompt.text = word.word
         binding.tvQuizEnglishPrompt.visibility = View.VISIBLE
@@ -845,16 +1143,12 @@ class MainActivity : AppCompatActivity() {
         binding.layoutQuizSpellingArea.visibility = View.GONE
 
         bindMultipleChoiceOptions(word, showEmojiOnOption = false)
+        scheduleQuizChoiceCooldownVisual(waitMs)
     }
 
     private fun bindMultipleChoiceOptions(word: WordItem, showEmojiOnOption: Boolean) {
         val options = SentencePuzzleHelper.buildMeaningOptions(word, WordRepository.words)
-        val buttons = listOf(
-            binding.btnQuizChoice1,
-            binding.btnQuizChoice2,
-            binding.btnQuizChoice3,
-            binding.btnQuizChoice4
-        )
+        val buttons = getQuizChoiceButtons()
         for (i in buttons.indices) {
             val btn = buttons[i]
             val opt = options.getOrNull(i)
@@ -864,21 +1158,58 @@ class MainActivity : AppCompatActivity() {
             }
             btn.visibility = View.VISIBLE
             btn.isEnabled = true
+            btn.alpha = 1.0f
             btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F1F5F9"))
             btn.setTextColor(Color.parseColor("#1E293B"))
             btn.text = if (showEmojiOnOption) "${opt.emoji}  ${opt.meaning}" else opt.meaning
+            val targetId = "quiz_choice_$i"
             btn.setOnClickListener {
-                handleMultipleChoiceClick(btn, opt, word)
+                handleMultipleChoiceClick(btn, targetId, opt, word)
             }
         }
     }
 
-    private fun handleMultipleChoiceClick(clickedBtn: Button, chosen: WordItem, target: WordItem) {
-        val now = System.currentTimeMillis()
-        val interval = if (quizLastTapTime > 0) now - quizLastTapTime else 9999L
-        quizLastTapTime = now
+    private fun handleMultipleChoiceClick(
+        clickedBtn: Button,
+        targetId: String,
+        chosen: WordItem,
+        target: WordItem
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        when (val check = quizTapGuard.checkTap(targetId, now)) {
+            is TapPaceGuard.TapCheckResult.IgnoredBounce -> return
+            is TapPaceGuard.TapCheckResult.BlockedInitialGuard -> {
+                binding.tvQuizFeedback.text = if (currentQuizType == AdaptiveQuizType.LISTENING_CHOICE) {
+                    "🔊 먼저 원어민 발음을 끝까지 듣고 골라보세요!"
+                } else {
+                    "👀 단어와 보기를 잠깐 확인한 뒤 골라보세요!"
+                }
+                binding.tvQuizFeedback.setTextColor(Color.parseColor("#4F46E5"))
+                return
+            }
+            is TapPaceGuard.TapCheckResult.BlockedCooldown -> {
+                if (check.escalatedToSpam) {
+                    AppLogger.logStudy(
+                        "QUIZ_SPAM_TAP_DETECTED",
+                        "4지선다 퀴즈 쿨다운 중 연타 감지 (연타누적: ${check.totalSpamCount}회)",
+                        mapOf("word" to target.word, "rapidSpamTaps" to check.totalSpamCount)
+                    )
+                    ttsService.speakEnglish(target.word)
+                    binding.tvQuizFeedback.text =
+                        "✋ 잠깐! 막 누르지 말고 발음을 듣고 천천히 골라보세요! (2초 대기)"
+                    binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                    scheduleQuizChoiceCooldownVisual(check.remainingMs)
+                } else {
+                    binding.tvQuizFeedback.text = "⏳ 잠깐만요! 발음을 듣고 천천히 골라보세요..."
+                    binding.tvQuizFeedback.setTextColor(Color.parseColor("#B45309"))
+                }
+                return
+            }
+            is TapPaceGuard.TapCheckResult.Allowed -> Unit
+        }
 
         if (chosen.id == target.id) {
+            quizTapGuard.recordCorrectTap()
             clickedBtn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DCFCE7"))
             clickedBtn.setTextColor(Color.parseColor("#166534"))
             onQuizWordCompleted(target)
@@ -888,34 +1219,45 @@ class MainActivity : AppCompatActivity() {
             quizCombo = 0
             updateComboBadge()
             clickedBtn.isEnabled = false
+            clickedBtn.alpha = 0.65f
             clickedBtn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FECACA"))
             clickedBtn.setTextColor(Color.parseColor("#991B1B"))
 
-            if (interval < 450) {
-                quizRapidSpamTaps++
+            val outcome = quizTapGuard.recordWrongTap(now)
+            if (outcome.isSpam) {
                 AppLogger.logStudy(
                     "QUIZ_SPAM_TAP_DETECTED",
-                    "4지선다 퀴즈 빠른 연타 감지 (${interval}ms)",
-                    mapOf("word" to target.word, "intervalMs" to interval, "rapidSpamTaps" to quizRapidSpamTaps)
+                    "4지선다 퀴즈 빠른 연타 감지 (${outcome.intervalSinceLastMistakeMs}ms)",
+                    mapOf("word" to target.word, "intervalMs" to outcome.intervalSinceLastMistakeMs, "rapidSpamTaps" to outcome.totalSpamCount)
                 )
             }
             AppLogger.logStudy(
                 "QUIZ_MISTAKE",
                 "4지선다 퀴즈 오답: '${target.word}' -> 선택 '${chosen.meaning}' (오답누적: ${quizMistakeCount}회)",
-                mapOf("word" to target.word, "chosen" to chosen.meaning, "mistakeCount" to quizMistakeCount)
+                mapOf(
+                    "word" to target.word,
+                    "chosen" to chosen.meaning,
+                    "mistakeCount" to quizMistakeCount,
+                    "intervalMs" to outcome.intervalSinceLastMistakeMs
+                )
             )
 
             if (quizMistakeCount >= 2) {
                 handleQuizTwoMistakesScaffolding(target)
             } else {
-                binding.tvQuizFeedback.text = "💡 아쉬워요! 발음 듣기(🔊)나 그림 힌트를 눌러 다시 골라보세요!"
+                binding.tvQuizFeedback.text = if (outcome.isSpam) {
+                    "✋ 막 누르지 말고 발음을 잘 듣고 다시 골라보세요! (2초 대기)"
+                } else {
+                    "💡 아쉬워요! 발음 듣기(🔊)나 그림 힌트를 눌러 다시 골라보세요!"
+                }
                 binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
                 ttsService.speakEnglish(target.word)
+                scheduleQuizChoiceCooldownVisual(outcome.cooldownMs)
             }
         }
     }
 
-    private fun setupPhonicsClozeQuiz(word: WordItem) {
+    private fun setupPhonicsClozeQuiz(word: WordItem, waitMs: Long) {
         binding.tvQuizModeBadge.text = "🔤 2단계 퀴즈: 빈칸 파닉스 철자 채우기"
         binding.tvQuizEnglishPrompt.visibility = View.GONE
         binding.tvQuizMeaning.text = word.meaning
@@ -928,9 +1270,10 @@ class MainActivity : AppCompatActivity() {
 
         val cloze = SentencePuzzleHelper.buildPhonicsCloze(word.word)
         renderSpellingPuzzle(cloze.slots, cloze.missingLetters, cloze.scrambledChoices, word)
+        scheduleQuizSpellingCooldownVisual(waitMs)
     }
 
-    private fun setupFullSpellingQuiz(word: WordItem) {
+    private fun setupFullSpellingQuiz(word: WordItem, waitMs: Long) {
         binding.tvQuizModeBadge.text = "🧩 3단계 마스터 퀴즈: 전체 철자 맞추기"
         binding.tvQuizEnglishPrompt.visibility = View.GONE
         binding.tvQuizMeaning.text = word.meaning
@@ -943,6 +1286,7 @@ class MainActivity : AppCompatActivity() {
 
         val (slots, interactiveLetters) = SentencePuzzleHelper.buildFullSpellingSlots(word.word)
         renderSpellingPuzzle(slots, interactiveLetters, interactiveLetters.shuffled(), word)
+        scheduleQuizSpellingCooldownVisual(waitMs)
     }
 
     private fun setupQuizPronHint(word: WordItem) {
@@ -1011,7 +1355,8 @@ class MainActivity : AppCompatActivity() {
         }
         interactiveSlotIndices = interactiveIdxList
 
-        for (char in scrambledChoices) {
+        scrambledChoices.forEachIndexed { idx, char ->
+            val targetId = "spell_piece_${idx}_$char"
             val pieceChip = Chip(this).apply {
                 text = char.uppercase()
                 textSize = 20f
@@ -1020,22 +1365,60 @@ class MainActivity : AppCompatActivity() {
                 chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FEE2E2"))
                 setTextColor(Color.parseColor("#991B1B"))
                 setOnClickListener {
-                    handleSpellingPieceClick(this, char, word)
+                    handleSpellingPieceClick(this, targetId, char, word)
                 }
             }
             binding.chipGroupScrambledPieces.addView(pieceChip)
         }
     }
 
-    private fun handleSpellingPieceClick(clickedChip: Chip, char: Char, word: WordItem) {
+    private fun handleSpellingPieceClick(
+        clickedChip: Chip,
+        targetId: String,
+        char: Char,
+        word: WordItem
+    ) {
         if (currentFilledLetterCount >= currentExpectedLetters.size) return
 
-        val now = System.currentTimeMillis()
-        val interval = if (quizLastTapTime > 0) now - quizLastTapTime else 9999L
-        quizLastTapTime = now
+        val now = SystemClock.elapsedRealtime()
+        when (val check = quizTapGuard.checkTap(targetId, now)) {
+            is TapPaceGuard.TapCheckResult.IgnoredBounce -> return
+            is TapPaceGuard.TapCheckResult.BlockedInitialGuard -> {
+                binding.tvQuizFeedback.text = "👀 단어 뜻과 소리를 잠깐 확인한 뒤 눌러보세요!"
+                binding.tvQuizFeedback.setTextColor(Color.parseColor("#4F46E5"))
+                return
+            }
+            is TapPaceGuard.TapCheckResult.BlockedCooldown -> {
+                if (check.escalatedToSpam) {
+                    AppLogger.logStudy(
+                        "QUIZ_SPAM_TAP_DETECTED",
+                        "퀴즈 쿨다운 중 연타 감지 (연타누적: ${check.totalSpamCount}회)",
+                        mapOf("word" to word.word, "rapidSpamTaps" to check.totalSpamCount)
+                    )
+                    ttsService.speakEnglish(word.word)
+                    if (check.shouldResetPuzzle) {
+                        setupCurrentQuizUI(word, keepMistakeCount = true, isSpamReset = true)
+                        binding.tvQuizFeedback.text =
+                            "🔄 너무 빠르게 막 눌러서 글자가 다시 섞였어요! 소리를 듣고 천천히 맞춰봐요 🔊"
+                        binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                        return
+                    }
+                    binding.tvQuizFeedback.text =
+                        "✋ 잠깐! 막 누르지 말고 발음을 듣고 천천히 생각해 보세요! (2초 대기)"
+                    binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                    scheduleQuizSpellingCooldownVisual(check.remainingMs)
+                } else {
+                    binding.tvQuizFeedback.text = "⏳ 잠깐만요! 소리를 듣고 천천히 골라보세요..."
+                    binding.tvQuizFeedback.setTextColor(Color.parseColor("#B45309"))
+                }
+                return
+            }
+            is TapPaceGuard.TapCheckResult.Allowed -> Unit
+        }
 
         val expectedChar = currentExpectedLetters[currentFilledLetterCount]
         if (char.lowercaseChar() == expectedChar) {
+            quizTapGuard.recordCorrectTap()
             val slotViewIdx = interactiveSlotIndices[currentFilledLetterCount]
             val slotChip = binding.chipGroupAnswerSlots.getChildAt(slotViewIdx) as? Chip
             slotChip?.text = char.uppercase()
@@ -1043,15 +1426,12 @@ class MainActivity : AppCompatActivity() {
             slotChip?.setTextColor(Color.parseColor("#166534"))
 
             clickedChip.isEnabled = false
+            clickedChip.alpha = 1.0f
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#F1F5F9"))
             clickedChip.setTextColor(Color.parseColor("#94A3B8"))
             clickedChip.chipStrokeWidth = 0f
 
-            // 이전 힌트 테두리 제거
-            for (i in 0 until binding.chipGroupScrambledPieces.childCount) {
-                val c = binding.chipGroupScrambledPieces.getChildAt(i) as? Chip
-                if (c != null && c.isEnabled) c.chipStrokeWidth = 0f
-            }
+            restoreWrongChipColors(binding.chipGroupScrambledPieces, "#FEE2E2", "#991B1B")
 
             currentFilledLetterCount++
             if (currentFilledLetterCount == currentExpectedLetters.size) {
@@ -1062,50 +1442,66 @@ class MainActivity : AppCompatActivity() {
             quizWrongTapsCount++
             quizCombo = 0
             updateComboBadge()
-            clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
 
-            if (interval < 450) {
-                quizRapidSpamTaps++
+            val outcome = quizTapGuard.recordWrongTap(now)
+            if (outcome.isSpam) {
                 AppLogger.logStudy(
                     "QUIZ_SPAM_TAP_DETECTED",
-                    "퀴즈 마구잡이 연타 감지 (${interval}ms 간격 무작위 탭, 연타누적: ${quizRapidSpamTaps}회)",
-                    mapOf("word" to word.word, "intervalMs" to interval, "rapidSpamTaps" to quizRapidSpamTaps)
+                    "퀴즈 마구잡이 연타 감지 (${outcome.intervalSinceLastMistakeMs}ms 간격 무작위 탭, 연타누적: ${outcome.totalSpamCount}회)",
+                    mapOf("word" to word.word, "intervalMs" to outcome.intervalSinceLastMistakeMs, "rapidSpamTaps" to outcome.totalSpamCount)
                 )
             }
 
             AppLogger.logStudy(
                 "QUIZ_MISTAKE",
-                "퀴즈 철자 오답: 단어 '${word.word}', 입력 '$char' (간격 ${interval}ms, 오답누적: ${quizMistakeCount}회)",
-                mapOf("word" to word.word, "wrongChar" to char.toString(), "mistakeCount" to quizMistakeCount, "intervalMs" to interval)
+                "퀴즈 철자 오답: 단어 '${word.word}', 입력 '$char' (간격 ${outcome.intervalSinceLastMistakeMs}ms, 오답누적: ${quizMistakeCount}회)",
+                mapOf("word" to word.word, "wrongChar" to char.toString(), "mistakeCount" to quizMistakeCount, "intervalMs" to outcome.intervalSinceLastMistakeMs)
             )
 
             if (quizMistakeCount >= 2) {
                 handleQuizTwoMistakesScaffolding(word)
+            } else if (outcome.shouldResetPuzzle) {
+                ttsService.speakEnglish(word.word)
+                setupCurrentQuizUI(word, keepMistakeCount = true, isSpamReset = true)
+                binding.tvQuizFeedback.text =
+                    "🔄 너무 빠르게 막 눌러서 글자가 다시 섞였어요! 소리를 듣고 천천히 맞춰봐요 🔊"
+                binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
             } else {
-                // 1회 오답: 다음 정답 글자 조각에 은은한 힌트 테두리 표시 (좌절 방지 스캐폴딩)
-                highlightNextExpectedChip(binding.chipGroupScrambledPieces, expectedChar.uppercase())
-                binding.tvQuizFeedback.text = "💡 괜찮아요! 노랗게 빛나는 글자('${expectedChar.uppercase()}')를 확인해 보세요!"
+                // 1회 오답: 정답 글자 바로 공개(찍기 치트) 차단! 대신 짧은 쿨다운 + 원어민 발음으로 스스로 찾기 유도
+                clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FCA5A5"))
+                binding.tvQuizFeedback.text = if (outcome.isSpam) {
+                    "✋ 막 누르지 말고 원어민 발음(🔊)을 듣고 알파벳을 찾아보세요! (2초 대기)"
+                } else {
+                    "💡 아쉬워요! 원어민 발음(🔊)과 소리 힌트를 보고 다시 찾아보세요!"
+                }
                 binding.tvQuizFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
                 ttsService.speakEnglish(word.word)
+                scheduleQuizSpellingCooldownVisual(outcome.cooldownMs)
             }
         }
     }
 
     /**
-     * 2회 오답 시 부드러운 스캐폴딩 복습 + DB에 실제 오답 기록(isCorrect = false)
-     * - 긴 단어에서 전체 예문까지 되돌아가 좌절하지 않도록 핵심 단어 카드만 짧게 재확인 후 즉시 재도전
-     * - DB에 isCorrect = false를 기록하여 10분 뒤 SRS 빠른 복습 대상으로 자동 편성
+     * 2회 오답 시 재확인 스캐폴딩 + 컨닝 루프 차단 (세션 큐 맨 뒤로 지연 재도전)
+     * - 2.5초 최소 열람 카운트다운으로 팝업 0.1초 광클 닫기 차단
+     * - 남은 다른 단어가 있으면 즉시 같은 문제를 다시 내지 않고 큐 맨 뒤로 이동시켜 실제 기억 인출 유도
+     * - DB에 isCorrect = false 기록으로 10분 뒤 SRS 빠른 복습 자동 편성
      */
     private fun handleQuizTwoMistakesScaffolding(word: WordItem) {
-        if (!quizWordRecordedFailure) {
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        quizUnlockRunnable = null
+
+        if (word.id !in quizFailedWordIds) {
+            quizFailedWordIds.add(word.id)
             quizWordRecordedFailure = true
             wordDbHelper.recordWordStudy(word.id, isCorrect = false)
         }
 
+        val moveToBack = quizQueue.size > 1
         AppLogger.logStudy(
             "QUIZ_TWO_MISTAKES_PENALTY",
-            "퀴즈 2회 오답으로 취약 단어 등록 및 즉시 재확인: '${word.word}'",
-            mapOf("word" to word.word, "meaning" to word.meaning)
+            "퀴즈 2회 오답으로 취약 단어 등록 및 ${if (moveToBack) "지연 재도전" else "즉시 재도전"}: '${word.word}'",
+            mapOf("word" to word.word, "meaning" to word.meaning, "deferredToBack" to moveToBack)
         )
         ttsService.speakEnglish(word.word)
 
@@ -1118,25 +1514,71 @@ class MainActivity : AppCompatActivity() {
             appendLine("발음: [${word.pronunciation}]")
             appendLine("뜻: ${word.meaning}")
             appendLine()
-            append("눈과 귀로 한 번 더 꼭 기억하고 바로 다시 도전해요! 💪\n(이 단어는 10분 뒤에 한 번 더 복습해 드릴게요!)")
+            if (moveToBack) {
+                append("눈과 귀로 꼭 기억해 두세요! 💪\n📌 다른 단어를 먼저 푼 뒤 마지막에 다시 도전해요!\n(10분 뒤 복습에도 자동 추가돼요)")
+            } else {
+                append("눈과 귀로 한 번 더 꼭 기억하고 다시 도전해요! 💪\n(이 단어는 10분 뒤에 한 번 더 복습해 드릴게요!)")
+            }
         }
 
-        AlertDialog.Builder(this)
+        val readyButtonText = if (moveToBack) "💪 기억했어요! 다음 단어로" else "💪 기억했어요! 다시 풀기"
+        val dialog = AlertDialog.Builder(this)
             .setTitle("👀 잠깐! 단어 한 번만 다시 보고 갈게요")
             .setMessage(detail)
-            .setNeutralButton("🔊 발음 한 번 더 듣기") { _, _ ->
-                ttsService.speakEnglish(word.word)
-                setupCurrentQuizUI(word, keepMistakeCount = false)
-            }
-            .setPositiveButton("💪 기억했어요! 다시 풀기") { _, _ ->
-                setupCurrentQuizUI(word, keepMistakeCount = false)
+            .setNeutralButton("🔊 발음 한 번 더 듣기", null)
+            .setPositiveButton(readyButtonText) { _, _ ->
+                if (moveToBack && quizQueue.isNotEmpty()) {
+                    val missed = quizQueue.removeAt(0)
+                    quizQueue.add(missed)
+                    quizDeferredWordIds.add(missed.id)
+                    updateQuizUI()
+                } else {
+                    setupCurrentQuizUI(word, keepMistakeCount = false)
+                }
             }
             .setCancelable(false)
-            .show()
+            .create()
+
+        var countdownRunnable: Runnable? = null
+        dialog.setOnShowListener {
+            val btnNeutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+            btnNeutral?.setOnClickListener {
+                ttsService.speakEnglish(word.word)
+            }
+
+            val btnPositive = dialog.getButton(AlertDialog.BUTTON_POSITIVE) ?: return@setOnShowListener
+            btnPositive.isEnabled = false
+            val unlockAt = SystemClock.elapsedRealtime() + TapPaceGuard.SCAFFOLDING_MIN_VIEW_MS
+            val tick = object : Runnable {
+                override fun run() {
+                    if (isDestroyed || isFinishing || !dialog.isShowing) return
+                    val rem = unlockAt - SystemClock.elapsedRealtime()
+                    if (rem <= 0L) {
+                        btnPositive.isEnabled = true
+                        btnPositive.text = readyButtonText
+                    } else {
+                        val sec = ((rem + 999L) / 1000L).coerceAtLeast(1L)
+                        btnPositive.text = "👀 잘 보고 기억해요 (${sec}초)"
+                        binding.root.postDelayed(this, 250L)
+                    }
+                }
+            }
+            countdownRunnable = tick
+            btnPositive.text = "👀 잘 보고 기억해요 (3초)"
+            binding.root.postDelayed(tick, 250L)
+        }
+        dialog.setOnDismissListener {
+            countdownRunnable?.let { binding.root.removeCallbacks(it) }
+        }
+        dialog.show()
     }
 
     private fun onQuizWordCompleted(word: WordItem) {
-        val isCleanFirstTry = (quizMistakeCount == 0 && !quizWordRecordedFailure)
+        quizUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        quizUnlockRunnable = null
+
+        val spamCount = quizTapGuard.rapidSpamCount
+        val isCleanFirstTry = (quizMistakeCount == 0 && word.id !in quizFailedWordIds && spamCount == 0)
         val earnedBonusCoins = if (isCleanFirstTry && !quizUsedHint) RewardConfig.COMBO_BONUS_COINS else 0
 
         if (isCleanFirstTry) {
@@ -1155,25 +1597,25 @@ class MainActivity : AppCompatActivity() {
         val durationSec = String.format(
             Locale.US,
             "%.1f",
-            (System.currentTimeMillis() - quizQuestionStartTime) / 1000.0
+            (SystemClock.elapsedRealtime() - quizQuestionStartTime) / 1000.0
         ).toDouble()
 
         AppLogger.logStudy(
             "QUIZ_CORRECT",
-            "퀴즈 단어 맞춤: ${word.word} (+10점, ${durationSec}초 소요, 오답 ${quizWrongTapsCount}회, 연타 ${quizRapidSpamTaps}회)",
+            "퀴즈 단어 맞춤: ${word.word} (+10점, ${durationSec}초 소요, 오답 ${quizWrongTapsCount}회, 연타 ${spamCount}회)",
             mapOf(
                 "word" to word.word,
                 "quizType" to currentQuizType.name,
                 "currentScore" to quizScore,
                 "durationSec" to durationSec,
                 "wrongTaps" to quizWrongTapsCount,
-                "rapidSpamTaps" to quizRapidSpamTaps,
-                "isThoughtful" to (quizRapidSpamTaps == 0 && quizWrongTapsCount <= 1)
+                "rapidSpamTaps" to spamCount,
+                "isThoughtful" to (spamCount == 0 && quizWrongTapsCount <= 1)
             )
         )
 
-        // 이번 문제에서 2회 오답(isCorrect=false)으로 이미 강등되지 않았을 때만 정답 단계 상승
-        if (!quizWordRecordedFailure) {
+        // 이번 세션에서 2회 오답(isCorrect=false)으로 이미 강등되지 않았을 때만 정답 단계 상승
+        if (word.id !in quizFailedWordIds) {
             wordDbHelper.recordWordStudy(word.id, isCorrect = true)
         }
 
@@ -1192,17 +1634,28 @@ class MainActivity : AppCompatActivity() {
             mapOf(
                 "earnedMinutes" to if (rewardResult.type == com.reward.wordgame.service.RewardType.MINUTES) rewardResult.amount else 0,
                 "totalMinutes" to rewardState.todayEarnedMinutes,
-                "word" to word.word
+                "word" to word.word,
+                "potionApplied" to rewardResult.potionApplied,
+                "remainingPotionWords" to rewardResult.remainingPotionWords
             )
         )
 
-        val comboTitle = if (quizCombo >= 2) "⭐ 퀴즈 정답! (🔥 ${quizCombo}연속 콤보!)" else "⭐ 퀴즈 정답! (+10점)"
+        if (quizQueue.isNotEmpty()) {
+            quizQueue.removeAt(0)
+        }
+        quizCompletedCount++
+
+        val comboTitle = when {
+            rewardResult.potionApplied && quizCombo >= 2 -> "🧪 2배 포션 정답! (🔥 ${quizCombo}연속 콤보!)"
+            rewardResult.potionApplied -> "🧪 2배 포션 정답! (+${rewardResult.amount}분)"
+            quizCombo >= 2 -> "⭐ 퀴즈 정답! (🔥 ${quizCombo}연속 콤보!)"
+            else -> "⭐ 퀴즈 정답! (+10점)"
+        }
         AlertDialog.Builder(this)
             .setTitle(comboTitle)
             .setMessage("${rewardResult.message}\n\n정답: ${word.word} (${word.meaning})")
             .setPositiveButton("다음으로 ▶") { _, _ ->
-                if (quizIndex < sessionWords.size - 1) {
-                    quizIndex++
+                if (quizQueue.isNotEmpty()) {
                     updateQuizUI()
                 } else {
                     promptStartSentenceBonusQuiz()
@@ -1238,6 +1691,8 @@ class MainActivity : AppCompatActivity() {
 
         val bonusWord = sessionWords.randomOrNull() ?: WordRepository.words.first()
         sentenceBonusWord = bonusWord
+        bonusSentenceStartTime = SystemClock.elapsedRealtime()
+        bonusSentenceWrongTaps = 0
 
         binding.tvSentenceEmoji.text = bonusWord.emoji
         binding.tvSentenceEmoji.visibility = View.GONE
@@ -1259,59 +1714,184 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getBonusBlankButtons(): List<Button> = listOf(
+        binding.btnBlankChoice1,
+        binding.btnBlankChoice2,
+        binding.btnBlankChoice3,
+        binding.btnBlankChoice4
+    )
+
+    private fun scheduleBonusBlankCooldownVisual(durationMs: Long) {
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        val buttons = getBonusBlankButtons()
+        setChoiceButtonsDimmed(buttons, dimmed = true)
+        val runnable = Runnable {
+            if (isDestroyed || isFinishing) return@Runnable
+            setChoiceButtonsDimmed(buttons, dimmed = false)
+        }
+        bonusSentenceUnlockRunnable = runnable
+        binding.root.postDelayed(runnable, durationMs.coerceAtLeast(100L))
+    }
+
+    private fun scheduleBonusOrderCooldownVisual(durationMs: Long) {
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        setChipGroupDimmed(binding.chipGroupSentencePieces, dimmed = true)
+        val runnable = Runnable {
+            if (isDestroyed || isFinishing) return@Runnable
+            setChipGroupDimmed(binding.chipGroupSentencePieces, dimmed = false)
+            restoreWrongChipColors(binding.chipGroupSentencePieces, "#DDD6FE", "#5B21B6")
+        }
+        bonusSentenceUnlockRunnable = runnable
+        binding.root.postDelayed(runnable, durationMs.coerceAtLeast(100L))
+    }
+
     private fun setupBonusSentenceBlankQuiz(
         word: WordItem,
-        blankQuiz: SentencePuzzleHelper.SentenceBlankQuiz
+        blankQuiz: SentencePuzzleHelper.SentenceBlankQuiz,
+        isSpamReset: Boolean = false
     ) {
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
         binding.tvBonusModeTitle.text = "💬 보너스: 문장 빈칸 채우기!"
         binding.layoutSentenceBlankArea.visibility = View.VISIBLE
         binding.layoutSentenceOrderArea.visibility = View.GONE
         binding.tvSentenceBlankPrompt.text = blankQuiz.maskedSentence
 
-        val buttons = listOf(
-            binding.btnBlankChoice1,
-            binding.btnBlankChoice2,
-            binding.btnBlankChoice3,
-            binding.btnBlankChoice4
-        )
+        val now = SystemClock.elapsedRealtime()
+        val waitMs = if (isSpamReset) {
+            bonusSentenceGuard.resetAfterSpamReset(now, TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS)
+            binding.tvSentenceFeedback.text =
+                "🔄 막 누르지 말고 문장 뜻을 읽은 뒤 다시 골라보세요! (2초 대기)"
+            binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS
+        } else {
+            bonusSentenceGuard.reset(now, TapPaceGuard.INITIAL_READING_GUARD_MS, preserveStats = false)
+            binding.tvSentenceFeedback.text = "👀 문장 뜻과 빈칸을 읽고 알맞은 단어를 골라보세요!"
+            binding.tvSentenceFeedback.setTextColor(Color.parseColor("#4F46E5"))
+            TapPaceGuard.INITIAL_READING_GUARD_MS
+        }
+
+        val options = blankQuiz.options.shuffled()
+        val buttons = getBonusBlankButtons()
         for (i in buttons.indices) {
             val btn = buttons[i]
-            val opt = blankQuiz.options.getOrNull(i)
+            val opt = options.getOrNull(i)
             if (opt == null) {
                 btn.visibility = View.GONE
                 continue
             }
             btn.visibility = View.VISIBLE
             btn.isEnabled = true
+            btn.alpha = 1.0f
             btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EDE9FE"))
             btn.setTextColor(Color.parseColor("#4C1D95"))
             btn.text = opt
+            val targetId = "bonus_blank_$i"
             btn.setOnClickListener {
+                val tapNow = SystemClock.elapsedRealtime()
+                when (val check = bonusSentenceGuard.checkTap(targetId, tapNow)) {
+                    is TapPaceGuard.TapCheckResult.IgnoredBounce -> return@setOnClickListener
+                    is TapPaceGuard.TapCheckResult.BlockedInitialGuard -> {
+                        binding.tvSentenceFeedback.text = "👀 먼저 문장 뜻을 읽고 골라보세요!"
+                        binding.tvSentenceFeedback.setTextColor(Color.parseColor("#4F46E5"))
+                        return@setOnClickListener
+                    }
+                    is TapPaceGuard.TapCheckResult.BlockedCooldown -> {
+                        if (check.escalatedToSpam) {
+                            AppLogger.logStudy(
+                                "BONUS_SENTENCE_SPAM_TAP_DETECTED",
+                                "보너스 문장 빈칸 쿨다운 중 연타 감지 (연타누적: ${check.totalSpamCount}회)",
+                                mapOf("word" to word.word, "rapidSpamTaps" to check.totalSpamCount)
+                            )
+                            ttsService.speakEnglish(word.exampleEn)
+                            if (check.shouldResetPuzzle) {
+                                setupBonusSentenceBlankQuiz(word, blankQuiz, isSpamReset = true)
+                                return@setOnClickListener
+                            }
+                            binding.tvSentenceFeedback.text =
+                                "✋ 잠깐! 막 누르지 말고 문장을 읽고 천천히 골라보세요! (2초 대기)"
+                            binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                            scheduleBonusBlankCooldownVisual(check.remainingMs)
+                        }
+                        return@setOnClickListener
+                    }
+                    is TapPaceGuard.TapCheckResult.Allowed -> Unit
+                }
+
                 if (opt.equals(blankQuiz.correctWord, ignoreCase = true)) {
+                    bonusSentenceGuard.recordCorrectTap()
                     btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DCFCE7"))
                     btn.setTextColor(Color.parseColor("#166534"))
                     binding.tvSentenceBlankPrompt.text = word.exampleEn
                     onSentencePuzzleCompleted()
                 } else {
+                    bonusSentenceWrongTaps++
                     btn.isEnabled = false
+                    btn.alpha = 0.65f
                     btn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FECACA"))
                     btn.setTextColor(Color.parseColor("#991B1B"))
+                    val outcome = bonusSentenceGuard.recordWrongTap(tapNow)
+                    if (outcome.isSpam) {
+                        AppLogger.logStudy(
+                            "BONUS_SENTENCE_SPAM_TAP_DETECTED",
+                            "보너스 문장 빈칸 빠른 연타 감지 (${outcome.intervalSinceLastMistakeMs}ms)",
+                            mapOf("word" to word.word, "intervalMs" to outcome.intervalSinceLastMistakeMs, "rapidSpamTaps" to outcome.totalSpamCount)
+                        )
+                    }
                     AppLogger.logStudy(
                         "BONUS_SENTENCE_MISTAKE",
                         "보너스 문장 빈칸 오답: '$opt' (정답: '${blankQuiz.correctWord}')",
-                        mapOf("selected" to opt, "expected" to blankQuiz.correctWord)
+                        mapOf("selected" to opt, "expected" to blankQuiz.correctWord, "intervalMs" to outcome.intervalSinceLastMistakeMs)
                     )
-                    binding.tvSentenceFeedback.text = "앗! 문장 뜻과 어울리는 단어를 다시 골라보세요! 💡"
-                    binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                    ttsService.speakEnglish(word.exampleEn)
+                    if (outcome.shouldResetPuzzle) {
+                        setupBonusSentenceBlankQuiz(word, blankQuiz, isSpamReset = true)
+                    } else {
+                        binding.tvSentenceFeedback.text = if (outcome.isSpam) {
+                            "✋ 막 누르지 말고 문장 뜻을 생각하며 골라보세요! (2초 대기)"
+                        } else {
+                            "앗! 문장 뜻과 어울리는 단어를 다시 골라보세요! 💡"
+                        }
+                        binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                        scheduleBonusBlankCooldownVisual(outcome.cooldownMs)
+                    }
                 }
             }
         }
+        scheduleBonusBlankCooldownVisual(waitMs)
     }
 
-    private fun setupBonusSentenceOrderPuzzle(word: WordItem) {
+    private fun setupBonusSentenceOrderPuzzle(
+        word: WordItem,
+        preserveStats: Boolean = false,
+        isSpamReset: Boolean = false
+    ) {
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
         binding.tvBonusModeTitle.text = "👑 보너스: 문장 어순 퍼즐!"
         binding.layoutSentenceBlankArea.visibility = View.GONE
         binding.layoutSentenceOrderArea.visibility = View.VISIBLE
+
+        val now = SystemClock.elapsedRealtime()
+        val waitMs = when {
+            isSpamReset -> {
+                bonusSentenceGuard.resetAfterSpamReset(now, TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS)
+                binding.tvSentenceFeedback.text =
+                    "🔄 너무 빠르게 막 눌러서 보너스 퍼즐이 다시 섞였어요! 소리를 듣고 천천히 맞춰봐요 🔊"
+                binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                TapPaceGuard.SPAM_CALMDOWN_COOLDOWN_MS
+            }
+            preserveStats -> {
+                bonusSentenceGuard.reset(now, TapPaceGuard.INITIAL_SENTENCE_GUARD_MS, preserveStats = true)
+                binding.tvSentenceFeedback.text = "🔊 문장 소리를 듣고 알맞은 순서대로 골라보세요!"
+                binding.tvSentenceFeedback.setTextColor(Color.parseColor("#5B21B6"))
+                TapPaceGuard.INITIAL_SENTENCE_GUARD_MS
+            }
+            else -> {
+                bonusSentenceGuard.reset(now, TapPaceGuard.INITIAL_SENTENCE_GUARD_MS, preserveStats = false)
+                binding.tvSentenceFeedback.text = "🔊 문장 소리를 듣고 알맞은 순서대로 골라보세요!"
+                binding.tvSentenceFeedback.setTextColor(Color.parseColor("#5B21B6"))
+                TapPaceGuard.INITIAL_SENTENCE_GUARD_MS
+            }
+        }
 
         sentenceSelectedTokens.clear()
         binding.chipGroupSentenceSlots.removeAllViews()
@@ -1334,8 +1914,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val shuffledTokens = tokens.indices.shuffled()
-        for (idx in shuffledTokens) {
+        for ((pos, idx) in shuffledTokens.withIndex()) {
             val pieceText = tokens[idx]
+            val targetId = "bonus_piece_${pos}_${idx}"
             val pieceChip = Chip(this).apply {
                 text = pieceText
                 textSize = 16f
@@ -1344,21 +1925,59 @@ class MainActivity : AppCompatActivity() {
                 chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#DDD6FE"))
                 setTextColor(Color.parseColor("#5B21B6"))
                 setOnClickListener {
-                    handleBonusSentencePieceClick(this, pieceText)
+                    handleBonusSentencePieceClick(this, targetId, pieceText)
                 }
             }
             binding.chipGroupSentencePieces.addView(pieceChip)
         }
+
+        ttsService.speakEnglish(word.exampleEn)
+        scheduleBonusOrderCooldownVisual(waitMs)
     }
 
-    private fun handleBonusSentencePieceClick(clickedChip: Chip, token: String) {
+    private fun handleBonusSentencePieceClick(clickedChip: Chip, targetId: String, token: String) {
         val puzzle = bonusSentenceData ?: return
         val expectedTokens = puzzle.expectedTokens
         val nextPos = sentenceSelectedTokens.size
         if (nextPos >= expectedTokens.size) return
 
+        val bonusWord = sentenceBonusWord
+        val now = SystemClock.elapsedRealtime()
+        when (val check = bonusSentenceGuard.checkTap(targetId, now)) {
+            is TapPaceGuard.TapCheckResult.IgnoredBounce -> return
+            is TapPaceGuard.TapCheckResult.BlockedInitialGuard -> {
+                binding.tvSentenceFeedback.text = "🔊 먼저 문장 소리를 듣고 골라보세요!"
+                binding.tvSentenceFeedback.setTextColor(Color.parseColor("#5B21B6"))
+                return
+            }
+            is TapPaceGuard.TapCheckResult.BlockedCooldown -> {
+                if (check.escalatedToSpam) {
+                    AppLogger.logStudy(
+                        "BONUS_SENTENCE_SPAM_TAP_DETECTED",
+                        "보너스 문장 퍼즐 쿨다운 중 연타 감지 (연타누적: ${check.totalSpamCount}회)",
+                        mapOf("word" to (bonusWord?.word ?: ""), "rapidSpamTaps" to check.totalSpamCount)
+                    )
+                    bonusWord?.let { ttsService.speakEnglish(it.exampleEn) }
+                    if (check.shouldResetPuzzle && bonusWord != null) {
+                        setupBonusSentenceOrderPuzzle(bonusWord, preserveStats = true, isSpamReset = true)
+                        return
+                    }
+                    binding.tvSentenceFeedback.text =
+                        "✋ 잠깐! 막 누르지 말고 문장 소리를 듣고 천천히 골라보세요! (2초 대기)"
+                    binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+                    scheduleBonusOrderCooldownVisual(check.remainingMs)
+                } else {
+                    binding.tvSentenceFeedback.text = "⏳ 잠깐만요! 소리를 듣고 천천히 골라보세요..."
+                    binding.tvSentenceFeedback.setTextColor(Color.parseColor("#B45309"))
+                }
+                return
+            }
+            is TapPaceGuard.TapCheckResult.Allowed -> Unit
+        }
+
         val expectedToken = expectedTokens[nextPos]
         if (token == expectedToken) {
+            bonusSentenceGuard.recordCorrectTap()
             sentenceSelectedTokens.add(token)
             val slotChip = binding.chipGroupSentenceSlots.getChildAt(nextPos) as? Chip
             slotChip?.text = token
@@ -1366,27 +1985,51 @@ class MainActivity : AppCompatActivity() {
             slotChip?.setTextColor(Color.parseColor("#166534"))
 
             clickedChip.isEnabled = false
+            clickedChip.alpha = 1.0f
             clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#F1F5F9"))
             clickedChip.setTextColor(Color.parseColor("#94A3B8"))
 
+            resetSentencePieceHints(binding.chipGroupSentencePieces, "#DDD6FE", "#5B21B6")
             ttsService.speakEnglish(token)
 
             if (sentenceSelectedTokens.size == expectedTokens.size) {
                 onSentencePuzzleCompleted()
             }
         } else {
-            clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+            bonusSentenceWrongTaps++
+            val outcome = bonusSentenceGuard.recordWrongTap(now)
+            if (outcome.isSpam) {
+                AppLogger.logStudy(
+                    "BONUS_SENTENCE_SPAM_TAP_DETECTED",
+                    "보너스 문장 퍼즐 빠른 연타 감지 (${outcome.intervalSinceLastMistakeMs}ms, 연타누적: ${outcome.totalSpamCount}회)",
+                    mapOf("word" to (bonusWord?.word ?: ""), "intervalMs" to outcome.intervalSinceLastMistakeMs, "rapidSpamTaps" to outcome.totalSpamCount)
+                )
+            }
             AppLogger.logStudy(
                 "BONUS_SENTENCE_MISTAKE",
-                "보너스 문장 퍼즐 오답 클릭: '$token' (예상: '$expectedToken')",
-                mapOf("selectedToken" to token, "expectedToken" to expectedToken)
+                "보너스 문장 퍼즐 오답 클릭: '$token' (예상: '$expectedToken', 간격 ${outcome.intervalSinceLastMistakeMs}ms)",
+                mapOf("selectedToken" to token, "expectedToken" to expectedToken, "intervalMs" to outcome.intervalSinceLastMistakeMs)
             )
-            binding.tvSentenceFeedback.text = "앗! 이번 순서에 들어갈 말이 아니에요. 다시 생각해보세요! 💡"
+            bonusWord?.let { ttsService.speakEnglish(it.exampleEn) }
+            if (outcome.shouldResetPuzzle && bonusWord != null) {
+                setupBonusSentenceOrderPuzzle(bonusWord, preserveStats = true, isSpamReset = true)
+                return
+            }
+            clickedChip.chipBackgroundColor = ColorStateList.valueOf(Color.parseColor("#FECACA"))
+            binding.tvSentenceFeedback.text = if (outcome.isSpam) {
+                "✋ 막 누르지 말고 문장 소리를 듣고 천천히 골라보세요! (2초 대기)"
+            } else {
+                "앗! 이번 순서에 들어갈 말이 아니에요. 문장 소리(🔊)를 듣고 다시 생각해보세요! 💡"
+            }
             binding.tvSentenceFeedback.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            scheduleBonusOrderCooldownVisual(outcome.cooldownMs)
         }
     }
 
     private fun onSentencePuzzleCompleted() {
+        bonusSentenceUnlockRunnable?.let { binding.root.removeCallbacks(it) }
+        bonusSentenceUnlockRunnable = null
+
         val bonus = 30
         quizScore += bonus
         binding.tvSentenceFeedback.text = "🎉 대단해요! 완벽한 문장을 완성했어요! (+${bonus}점)"
@@ -1394,10 +2037,23 @@ class MainActivity : AppCompatActivity() {
 
         sentenceBonusWord?.let { ttsService.speakEnglish(it.exampleEn) }
 
+        val durationSec = if (bonusSentenceStartTime > 0L) {
+            String.format(Locale.US, "%.1f", (SystemClock.elapsedRealtime() - bonusSentenceStartTime) / 1000.0).toDouble()
+        } else {
+            0.0
+        }
+        val spamCount = bonusSentenceGuard.rapidSpamCount
+
         AppLogger.logStudy(
             "BONUS_SENTENCE_COMPLETED",
-            "보너스 문장 챌린지 완성 (+${bonus}점)",
-            mapOf("word" to (sentenceBonusWord?.word ?: ""), "sentence" to (sentenceBonusWord?.exampleEn ?: ""))
+            "보너스 문장 챌린지 완성 (+${bonus}점, ${durationSec}초 소요, 오답 ${bonusSentenceWrongTaps}회, 연타 ${spamCount}회)",
+            mapOf(
+                "word" to (sentenceBonusWord?.word ?: ""),
+                "sentence" to (sentenceBonusWord?.exampleEn ?: ""),
+                "durationSec" to durationSec,
+                "wrongTaps" to bonusSentenceWrongTaps,
+                "rapidSpamTaps" to spamCount
+            )
         )
 
         rewardState = rewardManager.loadState()
@@ -1466,11 +2122,43 @@ class MainActivity : AppCompatActivity() {
         binding.capProgressBar.max = cap.coerceAtLeast(1)
         binding.capProgressBar.progress = earned.coerceAtMost(cap)
 
-        val unusedCoupons = rewardState.activeCoupons.count { !it.isUsed }
-        binding.btnOpenRewardShop.text = if (unusedCoupons > 0) {
-            "🪙 코인 교환소 & 쿠폰함 (🎟️ ${unusedCoupons}장)"
+        val remPotion = rewardState.doubleTimeRemainingWords
+        val doubledPerWord = RewardConfig.getMinutesPerWord() * RewardConfig.DOUBLE_TIME_MULTIPLIER
+        if (remPotion > 0) {
+            binding.tvActivePotionBanner.visibility = View.VISIBLE
+            if (earned >= cap) {
+                binding.tvActivePotionBanner.text =
+                    "⏸️ 2배 포션 대기 중 (남은 ${remPotion}단어 · 내일 자동 이어짐)"
+                binding.tvActivePotionBanner.setBackgroundColor(Color.parseColor("#475569"))
+                binding.tvActivePotionBanner.setTextColor(Color.parseColor("#F1F5F9"))
+                binding.tvQuizPotionBadge.visibility = View.GONE
+            } else {
+                binding.tvActivePotionBanner.text =
+                    "🧪 2배 시간 포션 발동 중! (남은 ${remPotion}단어 · 단어당 +${doubledPerWord}분)"
+                binding.tvActivePotionBanner.setBackgroundColor(Color.parseColor("#7C3AED"))
+                binding.tvActivePotionBanner.setTextColor(Color.WHITE)
+                binding.tvQuizPotionBadge.text =
+                    "🧪 2배 포션 발동 중! 남은 ${remPotion}단어 (정답 시 +${doubledPerWord}분)"
+                binding.tvQuizPotionBadge.visibility = View.VISIBLE
+            }
         } else {
-            "🪙 코인 교환소 & 쿠폰함 (${rewardState.totalCoins}코인)"
+            binding.tvActivePotionBanner.visibility = View.GONE
+            binding.tvQuizPotionBadge.visibility = View.GONE
+        }
+
+        val unusedCoupons = rewardState.activeCoupons.count { !it.isUsed }
+        val ownedPotions = rewardState.totalOwnedPotions()
+        binding.btnOpenRewardShop.text = when {
+            remPotion > 0 && earned < cap ->
+                "🛍️ 코인 상점 · 포션 (🧪 2배 ${remPotion}단어)"
+            ownedPotions > 0 || unusedCoupons > 0 -> {
+                val badges = mutableListOf<String>()
+                if (ownedPotions > 0) badges.add("🧪 ${ownedPotions}개")
+                if (unusedCoupons > 0) badges.add("🎟️ ${unusedCoupons}장")
+                "🛍️ 코인 상점 · 포션 (${badges.joinToString(" · ")})"
+            }
+            else ->
+                "🛍️ 코인 상점 · 포션 & 쿠폰함 (${rewardState.totalCoins}코인)"
         }
     }
 
@@ -1512,8 +2200,7 @@ class MainActivity : AppCompatActivity() {
                         // ⭐ 절대 정답 단어로 100점 가짜 평가하지 않음!
                         binding.tvFeedback.text = errorGuide
                         binding.tvFeedback.setTextColor(Color.parseColor("#B45309"))
-                        binding.btnConfirmReadAloud.isEnabled = true
-                        binding.btnConfirmReadAloud.alpha = 1.0f
+                        unlockConfirmReadAloudImmediately()
                     }
                     override fun onResults(results: Bundle?) {
                         binding.btnRecordMic.text = "🎤 마이크 누르고 따라 말하기"
@@ -1541,11 +2228,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun unlockConfirmReadAloudImmediately() {
+        wordCardCountdownRunnable?.let { binding.root.removeCallbacks(it) }
+        wordCardCountdownRunnable = null
+        binding.btnConfirmReadAloud.isEnabled = true
+        binding.btnConfirmReadAloud.alpha = 1.0f
+        binding.btnConfirmReadAloud.text = "🗣️ 큰 소리로 따라 읽었어요!"
+    }
+
     private fun startListening() {
         if (speechRecognizer == null) {
             binding.tvFeedback.text = "이 기기에서는 음성 인식을 사용할 수 없어요. 원어민 발음을 듣고 '따라 읽었어요!'를 눌러주세요."
-            binding.btnConfirmReadAloud.isEnabled = true
-            binding.btnConfirmReadAloud.alpha = 1.0f
+            unlockConfirmReadAloudImmediately()
             return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1701,10 +2395,11 @@ class MainActivity : AppCompatActivity() {
                 "• 힌트 없이 한 번에 정답: 정확도 보너스 코인 +${RewardConfig.COMBO_BONUS_COINS}개!\n\n" +
                 "• 1일 최대 상한(Cap): 평일 최대 90분, 주말 180분 (현재 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분)\n\n" +
                 "• 상한 초과분: 시간 대신 코인(+${RewardConfig.COINS_PER_EXCESS_WORD}개)으로 전환됩니다.\n\n" +
+                "• 🧪 2배 시간 적립 포션: 미니(${PotionType.MINI_DOUBLE_TIME.charges}단어 · ${PotionType.MINI_DOUBLE_TIME.costCoins}코인) / 슈퍼(${PotionType.SUPER_DOUBLE_TIME.charges}단어 · ${PotionType.SUPER_DOUBLE_TIME.costCoins}코인)를 코인으로 사서 보관함에 두고 마시면 단어당 게임 시간이 2배 적립! (일일 상한 유지 · 남은 횟수는 다음 날 유지)\n\n" +
                 "• 코인 교환(2배 누진 · 하루 3회): +${RewardConfig.COIN_EXCHANGE_BONUS_MINUTES}분 교환 시 1회 100코인 → 2회 200코인 → 3회 400코인 (최대 +30분, $exchangeStatus, 자정 초기화)\n\n" +
                 "• 연속 학습(Streak): 3일 연속 10분 쿠폰, 7일·14일·21일… 매 7일마다 20분 쿠폰 지급!"
             )
-            .setNeutralButton("🪙 코인 교환소 열기") { _, _ -> showRewardShopDialog() }
+            .setNeutralButton("🛍️ 코인 상점 열기") { _, _ -> showRewardShopDialog() }
             .setPositiveButton("확인", null)
             .show()
     }
@@ -1716,6 +2411,10 @@ class MainActivity : AppCompatActivity() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_reward_shop, null)
         val tvShopCoins = dialogView.findViewById<TextView>(R.id.tvShopCoins)
         val tvShopGameTime = dialogView.findViewById<TextView>(R.id.tvShopGameTime)
+        val tvShopActivePotionBanner = dialogView.findViewById<TextView>(R.id.tvShopActivePotionBanner)
+        val tvPotionSectionTitle = dialogView.findViewById<TextView>(R.id.tvPotionSectionTitle)
+        val potionListContainer = dialogView.findViewById<LinearLayout>(R.id.potionListContainer)
+        val tvPotionHint = dialogView.findViewById<TextView>(R.id.tvPotionHint)
         val tvExchangeStepInfo = dialogView.findViewById<TextView>(R.id.tvExchangeStepInfo)
         val btnExchangeBonusTime = dialogView.findViewById<Button>(R.id.btnExchangeBonusTime)
         val tvExchangeHint = dialogView.findViewById<TextView>(R.id.tvExchangeHint)
@@ -1734,6 +2433,259 @@ class MainActivity : AppCompatActivity() {
 
             tvShopCoins.text = "🪙 ${rewardState.totalCoins}코인"
             tvShopGameTime.text = "🎮 ${rewardState.todayEarnedMinutes}분 / ${rewardState.todayCapMinutes}분"
+
+            val isCapReached = rewardState.todayEarnedMinutes >= rewardState.todayCapMinutes
+            val perWordMin = RewardConfig.getMinutesPerWord()
+            val doubledPerWord = perWordMin * RewardConfig.DOUBLE_TIME_MULTIPLIER
+            val activeRem = rewardState.doubleTimeRemainingWords
+
+            if (activeRem > 0) {
+                tvShopActivePotionBanner.visibility = View.VISIBLE
+                if (isCapReached) {
+                    tvShopActivePotionBanner.text =
+                        "⏸️ 2배 포션 대기 중 (남은 ${activeRem}단어 · 내일 공부 시 자동 이어짐)"
+                    tvShopActivePotionBanner.setBackgroundColor(Color.parseColor("#475569"))
+                } else {
+                    tvShopActivePotionBanner.text =
+                        "🧪 2배 시간 포션 발동 중! (남은 ${activeRem}단어 · 단어당 +${doubledPerWord}분)"
+                    tvShopActivePotionBanner.setBackgroundColor(Color.parseColor("#6D28D9"))
+                }
+            } else {
+                tvShopActivePotionBanner.visibility = View.GONE
+            }
+
+            // 1. 2배 시간 적립 포션 상점 & 보관함 렌더링
+            val totalOwned = rewardState.totalOwnedPotions()
+            tvPotionSectionTitle.text = "🧪 2배 시간 적립 포션 (보유 ${totalOwned}개)"
+            potionListContainer.removeAllViews()
+
+            val density = resources.displayMetrics.density
+            for (potion in PotionType.entries) {
+                val owned = rewardState.getPotionCount(potion)
+                val canAfford = rewardState.totalCoins >= potion.costCoins
+                val canUseNow = owned > 0 && !isCapReached
+
+                val itemCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(Color.parseColor(if (owned > 0) "#F5F3FF" else "#F8FAFC"))
+                    val pad = (12 * density).toInt()
+                    setPadding(pad, pad, pad, pad)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = (10 * density).toInt()
+                    }
+                }
+
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+
+                val tvName = TextView(this).apply {
+                    text = "${potion.emoji} ${potion.displayName}"
+                    setTextColor(Color.parseColor("#1E1B4B"))
+                    textSize = 14f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+
+                val tvOwnedBadge = TextView(this).apply {
+                    text = "보유 ${owned}개"
+                    textSize = 12f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (owned > 0) "#6D28D9" else "#64748B"))
+                    setBackgroundColor(Color.parseColor(if (owned > 0) "#EDE9FE" else "#E2E8F0"))
+                    val ph = (8 * density).toInt()
+                    val pv = (3 * density).toInt()
+                    setPadding(ph, pv, ph, pv)
+                }
+
+                topRow.addView(tvName)
+                topRow.addView(tvOwnedBadge)
+
+                val tvDesc = TextView(this).apply {
+                    text = "${potion.badgeText} · 단어당 +${perWordMin}분 → +${doubledPerWord}분"
+                    setTextColor(Color.parseColor("#475569"))
+                    textSize = 12f
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (4 * density).toInt()
+                    }
+                }
+
+                val btnRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (8 * density).toInt()
+                    }
+                }
+
+                val btnBuy = Button(this).apply {
+                    text = "🪙 ${potion.costCoins} 구매"
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (canAfford) "#FFFFFF" else "#64748B"))
+                    isEnabled = canAfford
+                    backgroundTintList = ColorStateList.valueOf(
+                        Color.parseColor(if (canAfford) "#7C3AED" else "#E2E8F0")
+                    )
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = (6 * density).toInt()
+                    }
+                    setOnClickListener {
+                        rewardState = rewardManager.loadState()
+                        if (rewardState.totalCoins < potion.costCoins) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "코인이 부족해요! (${potion.costCoins}코인 필요)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshShopUI()
+                            return@setOnClickListener
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("${potion.emoji} ${potion.displayName} 구매")
+                            .setMessage(
+                                "${potion.costCoins}코인으로 ${potion.displayName}(${potion.charges}단어 2배)을 구매할까요?\n\n" +
+                                "• 구매 후 남은 코인: ${rewardState.totalCoins - potion.costCoins}코인\n" +
+                                "• 보관함에 안전하게 저장되며, 원할 때 마실 수 있어요!"
+                            )
+                            .setPositiveButton("구매하기") { _, _ ->
+                                rewardState = rewardManager.loadState()
+                                val res = rewardManager.buyPotion(rewardState, potion)
+                                if (res.success) {
+                                    AppLogger.logStudy(
+                                        "POTION_PURCHASED",
+                                        res.message,
+                                        mapOf(
+                                            "potionId" to potion.id,
+                                            "costCoins" to res.spentCoins,
+                                            "ownedCount" to res.ownedCount,
+                                            "remainingCoins" to rewardState.totalCoins
+                                        )
+                                    )
+                                }
+                                Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
+                                refreshShopUI()
+                            }
+                            .setNegativeButton("취소", null)
+                            .show()
+                    }
+                }
+
+                val btnUse = Button(this).apply {
+                    text = when {
+                        owned <= 0 -> "보유 없음"
+                        isCapReached -> "🌙 상한 도달"
+                        else -> "🧪 마시기 (${owned})"
+                    }
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (canUseNow) "#FFFFFF" else "#64748B"))
+                    isEnabled = owned > 0
+                    backgroundTintList = ColorStateList.valueOf(
+                        Color.parseColor(if (canUseNow) "#059669" else "#E2E8F0")
+                    )
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        rewardState = rewardManager.loadState()
+                        val latestOwned = rewardState.getPotionCount(potion)
+                        if (latestOwned <= 0) {
+                            refreshShopUI()
+                            return@setOnClickListener
+                        }
+                        if (rewardState.todayEarnedMinutes >= rewardState.todayCapMinutes) {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("🌙 오늘 게임 시간 상한 도달!")
+                                .setMessage(
+                                    "오늘 게임 시간 상한(${rewardState.todayCapMinutes}분)을 이미 모두 채웠어요!\n\n" +
+                                    "지금 마시면 오늘 2배 시간 효과를 쓸 수 없으니, 내일 공부를 시작할 때 마셔보세요! 🧪"
+                                )
+                                .setPositiveButton("알겠어요", null)
+                                .show()
+                            refreshShopUI()
+                            return@setOnClickListener
+                        }
+
+                        val curActive = rewardState.doubleTimeRemainingWords
+                        val nextActive = curActive + potion.charges
+                        val remainingCapMin = (rewardState.todayCapMinutes - rewardState.todayEarnedMinutes).coerceAtLeast(0)
+                        val potentialMin = potion.charges * doubledPerWord
+
+                        val msg = buildString {
+                            appendLine("${potion.emoji} ${potion.displayName}을 지금 마실까요?")
+                            appendLine()
+                            appendLine("• 단어 퀴즈 정답 시 게임 시간 +${perWordMin}분 → +${doubledPerWord}분 (2배!)")
+                            if (curActive > 0) {
+                                appendLine("• 현재 남은 ${curActive}단어에 +${potion.charges}단어가 더해져 총 ${nextActive}단어 적용!")
+                            } else {
+                                appendLine("• 다음 ${potion.charges}단어 동안 2배로 적립돼요!")
+                            }
+                            if (remainingCapMin < potentialMin) {
+                                appendLine("• 오늘 남은 상한(${remainingCapMin}분)을 다 채우고 남은 횟수는 내일 이어서 쓸 수 있어요!")
+                            }
+                        }
+
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("${potion.emoji} 포션 마시기")
+                            .setMessage(msg.trim())
+                            .setPositiveButton("마시기 🧪") { _, _ ->
+                                rewardState = rewardManager.loadState()
+                                val res = rewardManager.usePotion(rewardState, potion)
+                                if (res.success) {
+                                    AppLogger.logStudy(
+                                        "POTION_USED",
+                                        res.message,
+                                        mapOf(
+                                            "potionId" to potion.id,
+                                            "addedCharges" to potion.charges,
+                                            "totalRemainingWords" to res.activeRemainingWords
+                                        )
+                                    )
+                                    ttsService.speakKorean(
+                                        "2배 시간 포션 발동! 다음 ${res.activeRemainingWords}단어 동안 게임 시간이 2배로 적립돼요!"
+                                    )
+                                }
+                                Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                                refreshShopUI()
+                            }
+                            .setNegativeButton("취소", null)
+                            .show()
+                    }
+                }
+
+                btnRow.addView(btnBuy)
+                btnRow.addView(btnUse)
+
+                itemCard.addView(topRow)
+                itemCard.addView(tvDesc)
+                itemCard.addView(btnRow)
+                potionListContainer.addView(itemCard)
+            }
+
+            if (isCapReached && totalOwned > 0) {
+                tvPotionHint.text =
+                    "🌙 오늘 상한(${rewardState.todayCapMinutes}분)을 이미 채워 포션 사용이 잠시 잠겨 있어요. 내일 공부할 때 마시면 2배로 적립돼요!"
+                tvPotionHint.setTextColor(Color.parseColor("#B45309"))
+                tvPotionHint.visibility = View.VISIBLE
+            } else if (totalOwned == 0 && rewardState.totalCoins < PotionType.MINI_DOUBLE_TIME.costCoins) {
+                val shortage = PotionType.MINI_DOUBLE_TIME.costCoins - rewardState.totalCoins
+                tvPotionHint.text =
+                    "💡 미니 포션까지 ${shortage}코인 남았어요! 힌트 없이 정답(+${RewardConfig.COMBO_BONUS_COINS}🪙)으로 모아보세요!"
+                tvPotionHint.setTextColor(Color.parseColor("#64748B"))
+                tvPotionHint.visibility = View.VISIBLE
+            } else {
+                tvPotionHint.visibility = View.GONE
+            }
+
+            // 2. 추가 게임 시간 누진 교환 카드 갱신
 
             val canMore = RewardConfig.canExchangeMoreToday(rewardState.todayCoinExchangeCount)
             val bonusMin = RewardConfig.COIN_EXCHANGE_BONUS_MINUTES
@@ -1777,7 +2729,6 @@ class MainActivity : AppCompatActivity() {
                 tvEmptyCoupons.visibility = View.GONE
                 couponListContainer.visibility = View.VISIBLE
 
-                val density = resources.displayMetrics.density
                 for (coupon in unusedCoupons) {
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -1963,6 +2914,16 @@ class MainActivity : AppCompatActivity() {
                 "• 획득한 보상 시간: 총 +${summary.totalRewardMinutesEarned}분 (예문 ${summary.sentencePuzzlesCompleted}회 / 보너스 ${summary.bonusSentencesCompleted}회)"
             tvSummarySolveTime.text = "• ⏱️ 평균 풀이 시간: 퀴즈 ${summary.avgQuizSolveTimeSec}초 / 예문 ${summary.avgSentenceSolveTimeSec}초"
             tvSummaryAttitude.text = "• 👆 학습 태도: ${summary.attitudeDiagnosis} (연타 감지 ${summary.rapidSpamTapCount}회)"
+            tvSummaryAttitude.setTextColor(
+                Color.parseColor(
+                    when {
+                        summary.attitudeDiagnosis.startsWith("⚠️") -> "#DC2626"
+                        summary.attitudeDiagnosis.startsWith("🙂") -> "#B45309"
+                        summary.attitudeDiagnosis.startsWith("🌟") -> "#059669"
+                        else -> "#334155"
+                    }
+                )
+            )
 
             if (summary.dailyStudyCounts.isEmpty()) {
                 tvSummaryDaily.text = "• 최근 일자별 학습 기록: 없음"
@@ -2213,7 +3174,7 @@ class MainActivity : AppCompatActivity() {
             AppLogger.logUx(
                 "SESSION_ABANDONED",
                 "퀴즈 도중 뒤로가기로 홈 복귀 (단계: 퀴즈 풀이 단계)",
-                mapOf("step" to "퀴즈 풀이 단계", "quizIndex" to quizIndex, "word" to getCurrentQuizWord().word)
+                mapOf("step" to "퀴즈 풀이 단계", "quizCompletedCount" to quizCompletedCount, "word" to getCurrentQuizWord().word)
             )
             showHomeView()
         } else if (binding.viewSentenceQuiz.visibility == View.VISIBLE) {

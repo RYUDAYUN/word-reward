@@ -3,6 +3,7 @@ package com.reward.wordgame.service
 import android.content.Context
 import android.content.SharedPreferences
 import com.reward.wordgame.model.Coupon
+import com.reward.wordgame.model.PotionType
 import com.reward.wordgame.model.RewardConfig
 import com.reward.wordgame.model.UserRewardState
 import org.json.JSONArray
@@ -35,12 +36,16 @@ class RewardPreferencesManager(context: Context) {
         val totalCount = prefs.getInt("allTimeLearnedCount", 0)
         val todayExchangeCount = prefs.getInt("todayCoinExchangeCount", 0)
         val usedSeconds = prefs.getInt("usedSecondsInCurrentMinute", 0).coerceIn(0, 59)
+        val doubleTimeRemaining = prefs.getInt("doubleTimeRemainingWords", 0).coerceAtLeast(0)
 
         val couponJson = prefs.getString("activeCoupons", "[]") ?: "[]"
         val coupons = parseCoupons(couponJson)
 
         val studiedJson = prefs.getString("studiedWordIds", "[]") ?: "[]"
         val studiedIds = parseStudiedIds(studiedJson)
+
+        val potionJson = prefs.getString("potionInventory", "{}") ?: "{}"
+        val potionInventory = parsePotionInventory(potionJson)
 
         val state = UserRewardState(
             currentDate = savedDate,
@@ -54,7 +59,9 @@ class RewardPreferencesManager(context: Context) {
             studiedWordIds = studiedIds,
             allTimeLearnedCount = totalCount,
             todayCoinExchangeCount = todayExchangeCount,
-            usedSecondsInCurrentMinute = usedSeconds
+            usedSecondsInCurrentMinute = usedSeconds,
+            potionInventory = potionInventory,
+            doubleTimeRemainingWords = doubleTimeRemaining
         )
 
         // 자정 리셋 판정 (날짜가 바뀌었을 때 당일 소멸 룰 적용)
@@ -83,8 +90,10 @@ class RewardPreferencesManager(context: Context) {
         editor.putInt("allTimeLearnedCount", state.allTimeLearnedCount)
         editor.putInt("todayCoinExchangeCount", state.todayCoinExchangeCount)
         editor.putInt("usedSecondsInCurrentMinute", state.usedSecondsInCurrentMinute.coerceIn(0, 59))
+        editor.putInt("doubleTimeRemainingWords", state.doubleTimeRemainingWords.coerceAtLeast(0))
         editor.putString("activeCoupons", serializeCoupons(state.activeCoupons))
         editor.putString("studiedWordIds", serializeStudiedIds(state.studiedWordIds))
+        editor.putString("potionInventory", serializePotionInventory(state.potionInventory))
         editor.apply()
     }
 
@@ -121,7 +130,9 @@ class RewardPreferencesManager(context: Context) {
             studiedWordIds = mutableListOf(),
             allTimeLearnedCount = prevState.allTimeLearnedCount,
             todayCoinExchangeCount = 0, // 매일 자정 누진 교환 비용 초기화 (100코인부터 재시작)
-            usedSecondsInCurrentMinute = 0
+            usedSecondsInCurrentMinute = 0,
+            potionInventory = prevState.potionInventory.toMutableMap(), // 구매한 포션 보관함 영구 유지
+            doubleTimeRemainingWords = prevState.doubleTimeRemainingWords.coerceAtLeast(0) // 횟수 기반 포션 잔여량 다음 날에도 유지
         )
 
         saveState(nextState)
@@ -182,12 +193,13 @@ class RewardPreferencesManager(context: Context) {
     }
 
     /**
-     * 단어 학습 성공 시 보상 적립, 연속 출석 갱신, 상한 초과 코인 전환
+     * 단어 학습 성공 시 보상 적립, 연속 출석 갱신, 2배 포션 적용, 상한 초과 코인 전환
      */
     fun addWordReward(
         state: UserRewardState,
         wordId: Int,
-        bonusAccuracyCoins: Int = 0
+        bonusAccuracyCoins: Int = 0,
+        minutesPerWordOverride: Int? = null
     ): RewardResult {
         val isNewWord = !state.studiedWordIds.contains(wordId)
         if (isNewWord) {
@@ -218,38 +230,81 @@ class RewardPreferencesManager(context: Context) {
 
         val result: RewardResult
         if (curMinutes < cap) {
-            val toAdd = RewardConfig.getMinutesPerWord()
+            val basePerWord = minutesPerWordOverride ?: RewardConfig.getMinutesPerWord()
+            val potionApplied = state.doubleTimeRemainingWords > 0
+            val toAdd = if (potionApplied) {
+                basePerWord * RewardConfig.DOUBLE_TIME_MULTIPLIER
+            } else {
+                basePerWord
+            }
             val newTotal = (curMinutes + toAdd).coerceAtMost(cap)
             val added = newTotal - curMinutes
             state.todayEarnedMinutes = newTotal
 
+            if (potionApplied) {
+                state.doubleTimeRemainingWords = (state.doubleTimeRemainingWords - 1).coerceAtLeast(0)
+            }
+            val remainingPotion = state.doubleTimeRemainingWords
+
             if (newTotal >= cap) {
+                val potionCapMsg = if (potionApplied) {
+                    val pausedNote = if (remainingPotion > 0) {
+                        "\n⏸️ 남은 2배 포션 ${remainingPotion}단어는 내일 이어서 적용돼요!"
+                    } else {
+                        ""
+                    }
+                    "🎉 축하해요! 🧪 2배 포션 효과로 오늘 게임 시간 상한(${cap}분)을 모두 채웠어요! (+${added}분)$pausedNote\n이제부터는 별점 코인이 차곡차곡 쌓여요!$bonusNote$couponNote"
+                } else {
+                    "🎉 축하해요! 오늘 게임 시간 상한(${cap}분)을 모두 채웠어요!\n이제부터는 별점 코인이 차곡차곡 쌓여요!$bonusNote$couponNote"
+                }
                 result = RewardResult(
                     isCapReached = true,
                     type = RewardType.MINUTES,
                     amount = added,
-                    message = "🎉 축하해요! 오늘 게임 시간 상한(${cap}분)을 모두 채웠어요!\n이제부터는 별점 코인이 차곡차곡 쌓여요!$bonusNote$couponNote",
-                    issuedCoupon = streakCoupon
+                    message = potionCapMsg,
+                    issuedCoupon = streakCoupon,
+                    potionApplied = potionApplied,
+                    remainingPotionWords = remainingPotion
                 )
             } else {
+                val msg = if (potionApplied) {
+                    val potionStatus = if (remainingPotion > 0) {
+                        "남은 2배 포션: ${remainingPotion}단어"
+                    } else {
+                        "이번 2배 포션 사용 완료!"
+                    }
+                    "🧪 2배 포션 발동! 게임 시간 +${added}분 적립! ($potionStatus · 오늘 ${newTotal}분 / 상한 ${cap}분)$bonusNote$couponNote"
+                } else {
+                    "🎮 게임 시간 +${added}분 적립 완료! (오늘 총 ${newTotal}분 / 상한 ${cap}분)$bonusNote$couponNote"
+                }
                 result = RewardResult(
                     isCapReached = false,
                     type = RewardType.MINUTES,
                     amount = added,
-                    message = "🎮 게임 시간 +${added}분 적립 완료! (오늘 총 ${newTotal}분 / 상한 ${cap}분)$bonusNote$couponNote",
-                    issuedCoupon = streakCoupon
+                    message = msg,
+                    issuedCoupon = streakCoupon,
+                    potionApplied = potionApplied,
+                    remainingPotionWords = remainingPotion
                 )
             }
         } else {
+            // 이미 일일 상한에 도달한 상태에서는 코인 전환 (2배 시간 포션 횟수는 차감하지 않고 보존)
             val coinAdd = RewardConfig.COINS_PER_EXCESS_WORD
             state.todayCoins += coinAdd
             state.totalCoins += coinAdd
+            val preservedPotionNote = if (state.doubleTimeRemainingWords > 0) {
+                "\n⏸️ 남은 2배 포션(${state.doubleTimeRemainingWords}단어)은 내일 자동으로 이어져요!"
+            } else {
+                ""
+            }
             result = RewardResult(
                 isCapReached = true,
                 type = RewardType.COINS,
                 amount = coinAdd,
-                message = "⭐ 오늘 상한 완료! 선물 교환용 코인 +${coinAdd}개 획득! (총 ${state.totalCoins}개)$bonusNote$couponNote",
-                issuedCoupon = streakCoupon
+                message = "⭐ 오늘 상한 완료! 선물 교환용 코인 +${coinAdd}개 획득! (총 ${state.totalCoins}개)$preservedPotionNote$bonusNote$couponNote",
+                issuedCoupon = streakCoupon,
+                potionApplied = false,
+                remainingPotionWords = state.doubleTimeRemainingWords
             )
         }
 
@@ -334,6 +389,84 @@ class RewardPreferencesManager(context: Context) {
         state.totalCoins -= cost
         saveState(state)
         return true
+    }
+
+    /**
+     * 코인으로 2배 시간 적립 포션 구매 후 보관함에 저장
+     */
+    fun buyPotion(state: UserRewardState, potionType: PotionType): PotionActionResult {
+        if (state.totalCoins < potionType.costCoins) {
+            return PotionActionResult(
+                success = false,
+                potionType = potionType,
+                spentCoins = 0,
+                ownedCount = state.getPotionCount(potionType),
+                activeRemainingWords = state.doubleTimeRemainingWords,
+                message = "코인이 부족해요! (${potionType.costCoins}코인 필요, 현재 ${state.totalCoins}코인)"
+            )
+        }
+
+        state.totalCoins -= potionType.costCoins
+        val newOwned = state.getPotionCount(potionType) + 1
+        state.potionInventory[potionType.id] = newOwned
+        saveState(state)
+
+        return PotionActionResult(
+            success = true,
+            potionType = potionType,
+            spentCoins = potionType.costCoins,
+            ownedCount = newOwned,
+            activeRemainingWords = state.doubleTimeRemainingWords,
+            message = "${potionType.emoji} ${potionType.displayName} 구매 완료! 보관함에 담겼어요 (보유 ${newOwned}개)"
+        )
+    }
+
+    /**
+     * 보관함의 2배 시간 적립 포션을 사용(마시기)하여 횟수 충전
+     * - 일일 상한에 이미 도달한 경우에는 낭비를 막기 위해 사용을 차단하고 안내 메시지를 반환합니다.
+     */
+    fun usePotion(state: UserRewardState, potionType: PotionType): PotionActionResult {
+        val owned = state.getPotionCount(potionType)
+        if (owned <= 0) {
+            return PotionActionResult(
+                success = false,
+                potionType = potionType,
+                spentCoins = 0,
+                ownedCount = 0,
+                activeRemainingWords = state.doubleTimeRemainingWords,
+                message = "보유한 ${potionType.displayName}이 없어요! 먼저 코인으로 구매해 보세요."
+            )
+        }
+
+        if (state.todayEarnedMinutes >= state.todayCapMinutes) {
+            return PotionActionResult(
+                success = false,
+                potionType = potionType,
+                spentCoins = 0,
+                ownedCount = owned,
+                activeRemainingWords = state.doubleTimeRemainingWords,
+                message = "오늘 게임 시간 상한(${state.todayCapMinutes}분)을 이미 채웠어요!\n내일 공부할 때 마시면 2배로 적립돼요! 🌙",
+                isCapAlreadyReached = true
+            )
+        }
+
+        val remainingOwned = owned - 1
+        if (remainingOwned <= 0) {
+            state.potionInventory.remove(potionType.id)
+        } else {
+            state.potionInventory[potionType.id] = remainingOwned
+        }
+        state.doubleTimeRemainingWords = state.doubleTimeRemainingWords.coerceAtLeast(0) + potionType.charges
+        saveState(state)
+
+        return PotionActionResult(
+            success = true,
+            potionType = potionType,
+            spentCoins = 0,
+            ownedCount = remainingOwned,
+            activeRemainingWords = state.doubleTimeRemainingWords,
+            message = "${potionType.emoji} ${potionType.displayName} 발동! 다음 ${state.doubleTimeRemainingWords}단어 동안 게임 시간이 2배로 적립돼요!"
+        )
     }
 
     /**
@@ -439,6 +572,34 @@ class RewardPreferencesManager(context: Context) {
         ids.forEach { array.put(it) }
         return array.toString()
     }
+
+    private fun parsePotionInventory(json: String): MutableMap<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        return try {
+            val obj = JSONObject(json)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val count = obj.optInt(key, 0)
+                if (count > 0 && PotionType.fromId(key) != null) {
+                    map[key] = count
+                }
+            }
+            map
+        } catch (_: Exception) {
+            map
+        }
+    }
+
+    private fun serializePotionInventory(inventory: Map<String, Int>): String {
+        val obj = JSONObject()
+        inventory.forEach { (key, count) ->
+            if (count > 0 && PotionType.fromId(key) != null) {
+                obj.put(key, count)
+            }
+        }
+        return obj.toString()
+    }
 }
 
 enum class RewardType { MINUTES, COINS }
@@ -448,7 +609,9 @@ data class RewardResult(
     val type: RewardType,
     val amount: Int,
     val message: String,
-    val issuedCoupon: Coupon? = null
+    val issuedCoupon: Coupon? = null,
+    val potionApplied: Boolean = false,
+    val remainingPotionWords: Int = 0
 )
 
 data class CoinExchangeResult(
@@ -459,4 +622,14 @@ data class CoinExchangeResult(
     val exchangeCountToday: Int,
     val message: String,
     val isDailyLimitReached: Boolean = false
+)
+
+data class PotionActionResult(
+    val success: Boolean,
+    val potionType: PotionType,
+    val spentCoins: Int,
+    val ownedCount: Int,
+    val activeRemainingWords: Int,
+    val message: String,
+    val isCapAlreadyReached: Boolean = false
 )

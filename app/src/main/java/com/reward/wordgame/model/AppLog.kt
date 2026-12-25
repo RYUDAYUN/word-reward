@@ -50,7 +50,8 @@ data class StudyFaithfulnessSummary(
     val rapidSpamTapCount: Int = 0,              // 무지성 마구잡이 연타(찍기) 발생 횟수
     val attitudeDiagnosis: String = "정상",        // 학습 태도 진단 요약
     val bonusSentencesCompleted: Int = 0,        // 최종 보너스 문장 퀴즈 완료 횟수
-    val dailyCompletedCounts: Map<String, Int> = emptyMap() // 날짜별 세션 완료 수
+    val dailyCompletedCounts: Map<String, Int> = emptyMap(), // 날짜별 세션 완료 수
+    val rushSolveCount: Int = 0                  // 오답·연타를 동반한 초고속 찍기 의심 횟수
 )
 
 /**

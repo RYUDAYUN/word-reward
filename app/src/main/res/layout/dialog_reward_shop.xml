@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🪙 코인 교환소 &amp; 쿠폰함"
+            android:text="🛍️ 코인 상점 · 포션 &amp; 쿠폰함"
             android:textColor="#1E1B4B"
             android:textSize="20sp"
             android:textStyle="bold"
@@ -24,62 +24,127 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:background="#1E1B4B"
             android:padding="14dp"
             android:layout_marginBottom="16dp">
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="보유 코인"
-                    android:textColor="#FDE68A"
-                    android:textSize="12sp" />
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/tvShopCoins"
-                    android:layout_width="wrap_content"
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="보유 코인"
+                        android:textColor="#FDE68A"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvShopCoins"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🪙 50코인"
+                        android:textColor="#FFFFFF"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        android:maxLines="1" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="🪙 50코인"
-                    android:textColor="#FFFFFF"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:maxLines="1" />
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="end">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="오늘 남은 게임 시간"
+                        android:textColor="#A5B4FC"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvShopGameTime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🎮 0분 / 90분"
+                        android:textColor="#38BDF8"
+                        android:textSize="16sp"
+                        android:textStyle="bold"
+                        android:maxLines="1" />
+                </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/tvShopActivePotionBanner"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical"
-                android:gravity="end">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="오늘 남은 게임 시간"
-                    android:textColor="#A5B4FC"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvShopGameTime"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="🎮 0분 / 90분"
-                    android:textColor="#38BDF8"
-                    android:textSize="16sp"
-                    android:textStyle="bold"
-                    android:maxLines="1" />
-            </LinearLayout>
+                android:layout_marginTop="10dp"
+                android:background="#6D28D9"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="6dp"
+                android:text="🧪 2배 시간 포션 발동 중! (남은 5단어)"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <!-- 1. 추가 게임 시간 누진 교환 카드 -->
+        <!-- 1. 2배 시간 적립 포션 상점 & 보관함 카드 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#FFFFFF"
+            android:padding="16dp"
+            android:layout_marginBottom="14dp">
+
+            <TextView
+                android:id="@+id/tvPotionSectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🧪 2배 시간 적립 포션 (보유 0개)"
+                android:textColor="#6D28D9"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:id="@+id/tvPotionRule"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="💡 코인으로 포션을 사서 보관함에 두고, 공부할 때 마시면 정해진 단어 수만큼 게임 시간이 2배로 적립돼요!\n(일일 상한 유지 · 남은 포션 횟수는 다음 날에도 유지)"
+                android:textColor="#64748B"
+                android:textSize="12sp"
+                android:layout_marginBottom="10dp" />
+
+            <LinearLayout
+                android:id="@+id/potionListContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/tvPotionHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="#B45309"
+                android:textSize="12sp"
+                android:layout_marginTop="4dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- 2. 추가 게임 시간 누진 교환 카드 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

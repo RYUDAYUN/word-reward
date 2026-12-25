@@ -88,6 +88,21 @@
             android:progress="0"
             android:progressTint="#38BDF8" />
 
+        <!-- 활성화된 2배 시간 적립 포션 배너 -->
+        <TextView
+            android:id="@+id/tvActivePotionBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#7C3AED"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:text="🧪 2배 시간 포션 발동 중! (남은 5단어 · 단어당 +4분)"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -231,8 +246,9 @@
             <Button
                 android:id="@+id/btnOpenRewardShop"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="🪙 코인 교환소 &amp; 쿠폰함"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="🛍️ 코인 상점 · 포션 &amp; 쿠폰함"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:textColor="#92400E"
@@ -649,6 +665,21 @@
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:layout_marginTop="10dp" />
+
+            <!-- 퀴즈 중 활성 2배 포션 배지 -->
+            <TextView
+                android:id="@+id/tvQuizPotionBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🧪 2배 포션 발동 중! 남은 5단어 (정답 시 +4분)"
+                android:textColor="#6D28D9"
+                android:background="#F3E8FF"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="4dp"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:layout_marginTop="6dp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tvQuizEmoji"

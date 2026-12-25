@@ -35,6 +35,28 @@ class AppLogDatabaseHelper(context: Context) :
         const val COL_DETAILS = "details"
 
         const val MAX_LOG_ROWS = 10000
+
+        /**
+         * 초고속 찍기(rush) 판별:
+         * - 4지선다(LISTENING_CHOICE / READING_CHOICE)는 잘 아는 단어를 0오답·0연타로 빠르게 맞힐 수 있으므로
+         *   0.5초 미만 비정상 클릭이거나, 1.2초 미만이면서 오답/연타가 동반된 경우만 찍기로 판별
+         * - 철자 퍼즐(PHONICS_CLOZE / FULL_SPELLING 등)은 다중 터치가 필요하므로
+         *   0.8초 미만 또는 1.5초 미만이면서 오답/연타가 동반된 경우 찍기로 판별
+         */
+        internal fun isRushSolve(
+            durationSec: Double,
+            wrongTaps: Int,
+            rapidSpamTaps: Int,
+            quizType: String
+        ): Boolean {
+            if (durationSec <= 0.0) return false
+            val isChoiceQuiz = quizType == "LISTENING_CHOICE" || quizType == "READING_CHOICE"
+            return if (isChoiceQuiz) {
+                durationSec < 0.5 || (durationSec < 1.2 && (wrongTaps > 0 || rapidSpamTaps > 0))
+            } else {
+                durationSec < 0.8 || (durationSec < 1.5 && (wrongTaps > 0 || rapidSpamTaps > 0))
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -210,19 +232,23 @@ class AppLogDatabaseHelper(context: Context) :
                     try {
                         val json = JSONObject(details)
                         val duration = json.optDouble("durationSec", 0.0)
+                        val wrongTaps = json.optInt("wrongTaps", 0)
+                        val spam = json.optInt("rapidSpamTaps", 0)
+                        val quizType = json.optString("quizType", "")
                         if (duration > 0.0) {
                             totalQuizDurationSec += duration
                             quizSolveCount++
-                            if (duration < 1.2) {
+                            if (isRushSolve(duration, wrongTaps, spam, quizType)) {
                                 rushCount++
                             }
                         }
-                        val spam = json.optInt("rapidSpamTaps", 0)
                         spamTapsFromCompleted += spam
                     } catch (_: Exception) {}
                 }
                 "QUIZ_MISTAKE" -> quizMistakes++
-                "QUIZ_SPAM_TAP_DETECTED" -> spamTapsDirectEvents++
+                "QUIZ_SPAM_TAP_DETECTED",
+                "SENTENCE_SPAM_TAP_DETECTED",
+                "BONUS_SENTENCE_SPAM_TAP_DETECTED" -> spamTapsDirectEvents++
                 "SENTENCE_COMPLETED" -> {
                     sentenceCompleted++
                     try {
@@ -238,6 +264,16 @@ class AppLogDatabaseHelper(context: Context) :
                 }
                 "BONUS_SENTENCE_COMPLETED" -> {
                     bonusSentenceCompleted++
+                    try {
+                        val json = JSONObject(details)
+                        val duration = json.optDouble("durationSec", 0.0)
+                        if (duration > 0.0) {
+                            totalSentenceDurationSec += duration
+                            sentenceDurationCount++
+                        }
+                        val spam = json.optInt("rapidSpamTaps", 0)
+                        spamTapsFromCompleted += spam
+                    } catch (_: Exception) {}
                 }
                 "PRONUNCIATION_EVAL" -> {
                     pronAttempts++
@@ -278,13 +314,29 @@ class AppLogDatabaseHelper(context: Context) :
             0.0
         }
 
+        // 문제 수 대비 비율 + 최소 횟수 동시 검증으로 누적 절대값 오탐 제거 (중도 이탈 후 연타만 누적된 경우도 감지)
+        val totalSolvedProblems = quizSolveCount + sentenceDurationCount
+        val spamRate = totalSpamTaps.toDouble() / totalSolvedProblems.coerceAtLeast(1)
+        val rushRate = if (quizSolveCount > 0) {
+            rushCount.toDouble() / quizSolveCount
+        } else {
+            0.0
+        }
+        val isFrequentSpamming = totalSpamTaps >= 5 && spamRate >= 0.35
+        val isRushingWithErrors = quizSolveCount >= 3 && rushRate > 0.4 && quizAccuracy < 85
+
         val attitude = when {
-            quizSolveCount == 0 -> "학습 데이터 수집 중 🌱"
-            totalSpamTaps >= 5 || (quizSolveCount >= 3 && rushCount.toDouble() / quizSolveCount > 0.4) ->
+            isFrequentSpamming || isRushingWithErrors ->
                 "⚠️ 마구잡이 연타/찍기 경향 감지 (소리를 듣고 읽도록 지도가 필요해요!)"
-            avgQuizSec in 2.0..10.0 && totalSpamTaps <= 2 ->
+            quizSolveCount == 0 ->
+                "학습 데이터 수집 중 🌱"
+            totalSpamTaps >= 3 && spamRate >= 0.15 ->
+                "🙂 대체로 잘 참여하고 있어요 (가끔 급하게 누를 때가 있어 천천히 풀도록 격려해 주세요)"
+            avgQuizSec in 1.5..12.0 && (totalSpamTaps <= 2 || spamRate <= 0.1) ->
                 "🌟 차분히 읽고 생각하며 맞추는 훌륭한 학습 태도!"
-            avgQuizSec > 10.0 ->
+            avgQuizSec in 0.5..1.5 && quizAccuracy >= 85 && totalSpamTaps == 0 ->
+                "🌟 단어를 잘 기억해서 빠르고 정확하게 푸는 훌륭한 학습 태도!"
+            avgQuizSec > 12.0 ->
                 "💡 신중하게 고민하며 푸는 단계 (단어가 조금 어려울 수 있어요)"
             else -> "👍 비교적 성실하게 참여하고 있어요"
         }
@@ -307,7 +359,8 @@ class AppLogDatabaseHelper(context: Context) :
             rapidSpamTapCount = totalSpamTaps,
             attitudeDiagnosis = attitude,
             bonusSentencesCompleted = bonusSentenceCompleted,
-            dailyCompletedCounts = dailyCompletedMap
+            dailyCompletedCounts = dailyCompletedMap,
+            rushSolveCount = rushCount
         )
     }
 
@@ -415,7 +468,8 @@ class AppLogDatabaseHelper(context: Context) :
             sttErrorCount = sttErrors,
             systemErrorCount = sysErrors,
             recentErrors = recentErrors,
-            rapidSpamTappingOccurrences = summary.rapidSpamTapCount
+            rapidSpamTappingOccurrences = summary.rapidSpamTapCount,
+            rushSolveCount = summary.rushSolveCount
         )
     }
 

@@ -3,8 +3,10 @@ package com.reward.wordgame
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.reward.wordgame.model.Coupon
+import com.reward.wordgame.model.PotionType
 import com.reward.wordgame.model.RewardConfig
 import com.reward.wordgame.service.RewardPreferencesManager
+import com.reward.wordgame.service.RewardType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -199,5 +201,168 @@ class RewardExchangeTest {
         val initialCoins = state.totalCoins
         rewardManager.addWordReward(state, wordId = 1, bonusAccuracyCoins = 2)
         assertEquals(initialCoins + 2, state.totalCoins)
+    }
+
+    @Test
+    fun buyPotionStoresInInventoryAndPersistsAcrossReload() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-12")
+        state.totalCoins = 180
+        rewardManager.saveState(state)
+
+        // 미니 포션(60코인) 구매
+        val buyMini = rewardManager.buyPotion(state, PotionType.MINI_DOUBLE_TIME)
+        assertTrue(buyMini.success)
+        assertEquals(60, buyMini.spentCoins)
+        assertEquals(1, buyMini.ownedCount)
+        assertEquals(120, state.totalCoins)
+
+        // 슈퍼 포션(100코인) 구매
+        val buySuper = rewardManager.buyPotion(state, PotionType.SUPER_DOUBLE_TIME)
+        assertTrue(buySuper.success)
+        assertEquals(100, buySuper.spentCoins)
+        assertEquals(1, buySuper.ownedCount)
+        assertEquals(20, state.totalCoins)
+
+        // 잔액 부족(20코인 < 60코인) 시 구매 실패 및 상태 보존
+        val failBuy = rewardManager.buyPotion(state, PotionType.MINI_DOUBLE_TIME)
+        assertFalse(failBuy.success)
+        assertEquals(0, failBuy.spentCoins)
+        assertEquals(20, state.totalCoins)
+        assertEquals(1, state.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+
+        // 리로드 후 보관함 영속성 확인
+        val reloaded = rewardManager.loadState(todayStrOverride = "2026-12-12")
+        assertEquals(20, reloaded.totalCoins)
+        assertEquals(1, reloaded.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+        assertEquals(1, reloaded.getPotionCount(PotionType.SUPER_DOUBLE_TIME))
+        assertEquals(2, reloaded.totalOwnedPotions())
+    }
+
+    @Test
+    fun usePotionDoublesWeekdayAndWeekendWordRewardsForExactCharges() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-14")
+        state.totalCoins = 200
+        state.todayEarnedMinutes = 0
+        state.todayCapMinutes = 180
+        rewardManager.saveState(state)
+
+        // 미니 포션 구매 후 사용 -> 5단어 동안 2배 적립
+        assertTrue(rewardManager.buyPotion(state, PotionType.MINI_DOUBLE_TIME).success)
+        val useMini = rewardManager.usePotion(state, PotionType.MINI_DOUBLE_TIME)
+        assertTrue(useMini.success)
+        assertEquals(0, useMini.ownedCount)
+        assertEquals(5, useMini.activeRemainingWords)
+
+        // 평일(기본 2분 -> 2배 4분) 5단어 연속 적용
+        for (i in 1..5) {
+            val res = rewardManager.addWordReward(state, wordId = i, minutesPerWordOverride = 2)
+            assertTrue(res.potionApplied)
+            assertEquals(RewardType.MINUTES, res.type)
+            assertEquals(4, res.amount)
+            assertEquals(5 - i, res.remainingPotionWords)
+        }
+        assertEquals(20, state.todayEarnedMinutes)
+        assertEquals(0, state.doubleTimeRemainingWords)
+
+        // 6번째 단어는 포션 종료되어 기본 2분 적립
+        val afterExpired = rewardManager.addWordReward(state, wordId = 6, minutesPerWordOverride = 2)
+        assertFalse(afterExpired.potionApplied)
+        assertEquals(2, afterExpired.amount)
+        assertEquals(22, state.todayEarnedMinutes)
+
+        // 주말(기본 5분 -> 2배 10분) 슈퍼 포션(10단어) 적용
+        assertTrue(rewardManager.buyPotion(state, PotionType.SUPER_DOUBLE_TIME).success)
+        val useSuper = rewardManager.usePotion(state, PotionType.SUPER_DOUBLE_TIME)
+        assertTrue(useSuper.success)
+        assertEquals(10, useSuper.activeRemainingWords)
+
+        val weekendRes = rewardManager.addWordReward(state, wordId = 7, minutesPerWordOverride = 5)
+        assertTrue(weekendRes.potionApplied)
+        assertEquals(10, weekendRes.amount)
+        assertEquals(9, weekendRes.remainingPotionWords)
+        assertEquals(32, state.todayEarnedMinutes)
+    }
+
+    @Test
+    fun usePotionIsBlockedWhenDailyCapAlreadyReached() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-15")
+        state.totalCoins = 100
+        state.todayCapMinutes = 90
+        state.todayEarnedMinutes = 90
+        rewardManager.saveState(state)
+
+        assertTrue(rewardManager.buyPotion(state, PotionType.MINI_DOUBLE_TIME).success)
+        val useResult = rewardManager.usePotion(state, PotionType.MINI_DOUBLE_TIME)
+        assertFalse(useResult.success)
+        assertTrue(useResult.isCapAlreadyReached)
+        assertEquals(1, state.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+        assertEquals(0, state.doubleTimeRemainingWords)
+    }
+
+    @Test
+    fun potionRespectsDailyCapAndPreservesRemainingChargesWhenExcessCoinsEarned() {
+        val state = rewardManager.loadState(todayStrOverride = "2026-12-16")
+        state.totalCoins = 100
+        state.todayCapMinutes = 90
+        state.todayEarnedMinutes = 87
+        rewardManager.saveState(state)
+
+        assertTrue(rewardManager.buyPotion(state, PotionType.MINI_DOUBLE_TIME).success)
+        assertTrue(rewardManager.usePotion(state, PotionType.MINI_DOUBLE_TIME).success)
+        assertEquals(5, state.doubleTimeRemainingWords)
+
+        // 87분 상태에서 2배(+4분) 적용 시 상한 90분으로 클램핑(+3분), 포션 1회 소모 -> 4회 남음
+        val capHit = rewardManager.addWordReward(state, wordId = 10, minutesPerWordOverride = 2)
+        assertTrue(capHit.potionApplied)
+        assertTrue(capHit.isCapReached)
+        assertEquals(RewardType.MINUTES, capHit.type)
+        assertEquals(3, capHit.amount)
+        assertEquals(90, state.todayEarnedMinutes)
+        assertEquals(4, state.doubleTimeRemainingWords)
+
+        // 상한 도달 후 추가 학습은 코인으로 전환되며 남은 포션 횟수(4회)는 차감되지 않고 보존됨
+        val coinsBefore = state.totalCoins
+        val excessRes = rewardManager.addWordReward(state, wordId = 11, minutesPerWordOverride = 2)
+        assertFalse(excessRes.potionApplied)
+        assertTrue(excessRes.isCapReached)
+        assertEquals(RewardType.COINS, excessRes.type)
+        assertEquals(RewardConfig.COINS_PER_EXCESS_WORD, excessRes.amount)
+        assertEquals(coinsBefore + RewardConfig.COINS_PER_EXCESS_WORD, state.totalCoins)
+        assertEquals(4, state.doubleTimeRemainingWords)
+    }
+
+    @Test
+    fun potionStackingAndMidnightResetAndTickUsagePreservePotionData() {
+        val day1 = rewardManager.loadState(todayStrOverride = "2026-12-17")
+        day1.totalCoins = 500
+        day1.todayCapMinutes = 90
+        day1.todayEarnedMinutes = 10
+        rewardManager.saveState(day1)
+
+        // 미니 2개, 슈퍼 1개 구매 후 미니 1개 + 슈퍼 1개 중첩 사용 (5 + 10 = 15단어)
+        assertTrue(rewardManager.buyPotion(day1, PotionType.MINI_DOUBLE_TIME).success)
+        assertTrue(rewardManager.buyPotion(day1, PotionType.MINI_DOUBLE_TIME).success)
+        assertTrue(rewardManager.buyPotion(day1, PotionType.SUPER_DOUBLE_TIME).success)
+        assertTrue(rewardManager.usePotion(day1, PotionType.MINI_DOUBLE_TIME).success)
+        val stacked = rewardManager.usePotion(day1, PotionType.SUPER_DOUBLE_TIME)
+        assertTrue(stacked.success)
+        assertEquals(15, stacked.activeRemainingWords)
+        assertEquals(1, day1.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+        assertEquals(0, day1.getPotionCount(PotionType.SUPER_DOUBLE_TIME))
+
+        // AppBlockerService의 60초 차감 저장 후에도 포션 보관함·잔여 횟수 유지
+        day1.usedSecondsInCurrentMinute = 59
+        rewardManager.saveState(day1)
+        assertTrue(rewardManager.tickUsageSecond(day1))
+        val afterTick = rewardManager.loadState(todayStrOverride = "2026-12-17")
+        assertEquals(9, afterTick.todayEarnedMinutes)
+        assertEquals(1, afterTick.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+        assertEquals(15, afterTick.doubleTimeRemainingWords)
+
+        // 자정 리셋 후에도 보관함 포션과 남은 2배 포션 횟수 유지 (당일 시간만 0으로 초기화)
+        val day2 = rewardManager.loadState(todayStrOverride = "2026-12-18")
+        assertEquals(0, day2.todayEarnedMinutes)
+        assertEquals(1, day2.getPotionCount(PotionType.MINI_DOUBLE_TIME))
+        assertEquals(15, day2.doubleTimeRemainingWords)
     }
 }

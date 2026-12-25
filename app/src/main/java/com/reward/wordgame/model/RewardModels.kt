@@ -14,6 +14,39 @@ data class Coupon(
     var isUsed: Boolean = false
 )
 
+/**
+ * 코인으로 구매해 보관함에 두고 사용할 수 있는 2배 시간 적립 포션 아이템
+ */
+enum class PotionType(
+    val id: String,
+    val displayName: String,
+    val emoji: String,
+    val charges: Int,
+    val costCoins: Int,
+    val badgeText: String
+) {
+    MINI_DOUBLE_TIME(
+        id = "potion_2x_mini",
+        displayName = "2배 미니 포션",
+        emoji = "🧪",
+        charges = 5,
+        costCoins = 60,
+        badgeText = "1세트(5단어)"
+    ),
+    SUPER_DOUBLE_TIME(
+        id = "potion_2x_super",
+        displayName = "2배 슈퍼 포션",
+        emoji = "⚗️",
+        charges = 10,
+        costCoins = 100,
+        badgeText = "2세트(10단어) · 20🪙 할인"
+    );
+
+    companion object {
+        fun fromId(id: String): PotionType? = entries.find { it.id == id }
+    }
+}
+
 data class UserRewardState(
     var currentDate: String,
     var todayEarnedMinutes: Int,
@@ -26,13 +59,20 @@ data class UserRewardState(
     val studiedWordIds: MutableList<Int> = mutableListOf(),
     var allTimeLearnedCount: Int = 0,
     var todayCoinExchangeCount: Int = 0,
-    var usedSecondsInCurrentMinute: Int = 0
-)
+    var usedSecondsInCurrentMinute: Int = 0,
+    val potionInventory: MutableMap<String, Int> = mutableMapOf(),
+    var doubleTimeRemainingWords: Int = 0
+) {
+    fun getPotionCount(type: PotionType): Int = (potionInventory[type.id] ?: 0).coerceAtLeast(0)
+
+    fun totalOwnedPotions(): Int = PotionType.entries.sumOf { getPotionCount(it) }
+}
 
 object RewardConfig {
     const val WEEKDAY_MINUTES_PER_WORD = 2 // 평일 단어 1개당 2분 적립
     const val WEEKEND_MINUTES_PER_WORD = 5 // 주말 단어 1개당 5분 적립
     const val MINUTES_PER_WORD = 2        // 하위 호환용 기본값
+    const val DOUBLE_TIME_MULTIPLIER = 2  // 2배 시간 적립 포션 배율
     const val COINS_PER_EXCESS_WORD = 10  // 상한 도달 후 단어 1개당 코인 10개 전환
     const val COMBO_BONUS_COINS = 2       // 힌트 없이 노미스 정답 시 보너스 코인
     const val WEEKDAY_CAP_MINUTES = 90    // 평일 일일 상한 90분 (1시간 30분)

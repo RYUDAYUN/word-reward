@@ -262,4 +262,124 @@ class AppLoggerTest {
         assertEquals(1, summary.bonusSentencesCompleted)
         assertEquals(0, diag.systemErrorCount)
     }
+
+    @Test
+    fun testFastAccurateMultipleChoiceIsNotFalsePositiveRush() {
+        val now = System.currentTimeMillis()
+        val todayStr = "2026-12-25"
+
+        // 4지선다 퀴즈 5문제를 아는 단어라 0.9초에 0오답·0연타로 정확히 맞힘
+        for (i in 1..5) {
+            dbHelper.insert(
+                AppLog(
+                    timestamp = now - 5000 + i * 100,
+                    dateStr = todayStr,
+                    timeStr = "10:00:0$i",
+                    category = "STUDY",
+                    level = "INFO",
+                    eventName = "QUIZ_CORRECT",
+                    message = "정답",
+                    details = "{\"quizType\":\"READING_CHOICE\",\"durationSec\":0.9,\"wrongTaps\":0,\"rapidSpamTaps\":0}"
+                )
+            )
+        }
+
+        val summary = dbHelper.getStudySummary(3)
+        val diag = dbHelper.getImprovementDiagnosis(3)
+        assertEquals(100, summary.quizAccuracyPercent)
+        assertEquals(0, summary.rushSolveCount)
+        assertEquals(0, diag.rushSolveCount)
+        assertTrue(summary.attitudeDiagnosis.contains("빠르고 정확하게"))
+        assertTrue(!summary.attitudeDiagnosis.contains("마구잡이 연타"))
+    }
+
+    @Test
+    fun testSmallAbsoluteSpamAcrossManyProblemsDoesNotTriggerSevereWarning() {
+        val now = System.currentTimeMillis()
+        val todayStr = "2026-12-25"
+
+        // 7일간 50문제 중 단 5회(10% 비율)만 빠른 오답이 있었던 정상 학습자
+        for (i in 1..25) {
+            dbHelper.insert(
+                AppLog(
+                    timestamp = now - 50000 + i * 100,
+                    dateStr = todayStr,
+                    timeStr = "10:00:00",
+                    category = "STUDY",
+                    level = "INFO",
+                    eventName = "QUIZ_CORRECT",
+                    message = "정답",
+                    details = "{\"quizType\":\"PHONICS_CLOZE\",\"durationSec\":4.5,\"wrongTaps\":0,\"rapidSpamTaps\":${if (i <= 3) 1 else 0}}"
+                )
+            )
+            dbHelper.insert(
+                AppLog(
+                    timestamp = now - 25000 + i * 100,
+                    dateStr = todayStr,
+                    timeStr = "10:01:00",
+                    category = "STUDY",
+                    level = "INFO",
+                    eventName = "SENTENCE_COMPLETED",
+                    message = "예문 완성",
+                    details = "{\"durationSec\":6.0,\"wrongTaps\":0,\"rapidSpamTaps\":${if (i <= 2) 1 else 0}}"
+                )
+            )
+        }
+
+        val summary = dbHelper.getStudySummary(7)
+        assertEquals(5, summary.rapidSpamTapCount)
+        assertTrue(!summary.attitudeDiagnosis.contains("마구잡이 연타"))
+        assertTrue(summary.attitudeDiagnosis.contains("차분히 읽고 생각하며"))
+    }
+
+    @Test
+    fun testRealFrequentSpamAndRushingWithErrorsStillDetected() {
+        val now = System.currentTimeMillis()
+        val todayStr = "2026-12-25"
+
+        // 실제 단말 패턴: 5개 예문/퀴즈에서 6회 연타 + 다수 오답
+        for (i in 1..5) {
+            dbHelper.insert(
+                AppLog(
+                    timestamp = now - 10000 + i * 100,
+                    dateStr = todayStr,
+                    timeStr = "11:00:0$i",
+                    category = "STUDY",
+                    level = "INFO",
+                    eventName = "SENTENCE_COMPLETED",
+                    message = "예문 완성",
+                    details = "{\"durationSec\":1.2,\"wrongTaps\":3,\"rapidSpamTaps\":2}"
+                )
+            )
+        }
+        dbHelper.insert(
+            AppLog(
+                timestamp = now - 500,
+                dateStr = todayStr,
+                timeStr = "11:01:00",
+                category = "STUDY",
+                level = "INFO",
+                eventName = "QUIZ_CORRECT",
+                message = "정답",
+                details = "{\"quizType\":\"FULL_SPELLING\",\"durationSec\":1.1,\"wrongTaps\":2,\"rapidSpamTaps\":1}"
+            )
+        )
+        dbHelper.insert(
+            AppLog(
+                timestamp = now - 400,
+                dateStr = todayStr,
+                timeStr = "11:01:05",
+                category = "STUDY",
+                level = "INFO",
+                eventName = "BONUS_SENTENCE_COMPLETED",
+                message = "보너스 완성",
+                details = "{\"durationSec\":2.0,\"wrongTaps\":4,\"rapidSpamTaps\":2}"
+            )
+        )
+
+        val summary = dbHelper.getStudySummary(3)
+        assertEquals(13, summary.rapidSpamTapCount)
+        assertEquals(1, summary.rushSolveCount)
+        assertTrue(summary.attitudeDiagnosis.contains("마구잡이 연타/찍기 경향 감지"))
+    }
 }
